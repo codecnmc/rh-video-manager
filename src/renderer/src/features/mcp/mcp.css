@@ -1,5 +1,6 @@
 .mcp-form fieldset { display: grid; gap: 20px; }
 .mcp-form .mcp-field { display: grid; gap: 8px; min-width: 0; }
+.mcp-status .mcp-field { display: grid; gap: 8px; margin-bottom: 16px; }
 .mcp-form .field-label { margin: 0; }
 .mcp-directory-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
 .mcp-directory-row > input { min-width: 0; margin: 0; }

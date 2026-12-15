@@ -9,7 +9,7 @@ import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { faPlug, faStop, faCopy, faFolderOpen } from '@fortawesome/free-solid-svg-icons'
 import { Button } from '@/components/ui/button'
 import { desktop, unwrap } from '@/shared/lib/desktop'
-import type { AssetMcpPreferences } from '@contracts/mcp'
+import { defaultMcpName, mcpNameSchema, type AssetMcpPreferences } from '@contracts/mcp'
 import { mcpAuthorizationSummary } from './authorization-summary'
 import './mcp.css'
 
@@ -25,6 +25,8 @@ export function AssetMcpPanel({ projectId, projects, onNotice }: {
   const [error, setError] = useState('')
   const [token, setToken] = useState('')
   const current = status.data
+  const [customName, setCustomName] = useState<string | null>(null)
+  const connectionName = customName ?? current?.connectionName ?? defaultMcpName
   const draft = form ?? preferences.data
   const project = draft?.projectId ?? projectId ?? ''
   async function act(action: () => Promise<void>) {
@@ -46,7 +48,21 @@ export function AssetMcpPanel({ projectId, projects, onNotice }: {
       <dt>生图提交</dt><dd>{current.imageSubmissionEnabled ? '允许自动排队执行、切换空闲账号；不逐次确认，可能消耗服务额度' : '未授权'}</dd>
       <dt>授权目录</dt><dd>{current.importDirectory || '未授权'}</dd><dt>到期时间</dt><dd>{current.expiresAt ? new Date(current.expiresAt).toLocaleString('zh-CN') : '不限时（关闭连接或退出应用后失效）'}</dd>
       </dl>
-      <div className="button-row"><Button variant="outline" disabled={busy} onClick={() => void act(async () => { unwrap(await desktop().copyAssetMcpConfig()); onNotice('连接配置已复制，包含固定访问令牌，请妥善保管') })}><FontAwesomeIcon icon={faCopy} />复制连接配置</Button>
+      <div className="mcp-field"><label className="field-label" htmlFor="mcp-connection-name">Codex 连接名称</label>
+        <Input id="mcp-connection-name" maxLength={48} spellCheck={false} disabled={busy} value={connectionName} onChange={(event) => setCustomName(event.target.value)} />
+        <small className="muted">复制时记住此名称。在 Codex 中追加一个新名称即可保留原连接。</small>
+      </div>
+      <div className="button-row"><Button variant="outline" disabled={busy} onClick={() => void act(async () => {
+        const name = mcpNameSchema.safeParse(connectionName.trim())
+        if (!name.success) throw new Error(name.error.issues[0].message)
+        if (name.data !== current.connectionName) {
+          const saved = unwrap(await desktop().saveAppPreferences({ mcpName: name.data }))
+          client.setQueryData(['app-preferences'], saved)
+          setCustomName(name.data)
+        }
+        unwrap(await desktop().copyAssetMcpConfig())
+        onNotice(`已复制「${name.data}」的连接配置，包含固定访问令牌，请妥善保管`)
+      })}><FontAwesomeIcon icon={faCopy} />复制连接配置</Button>
         <Button variant="danger" disabled={busy} onClick={() => void act(async () => { unwrap(await desktop().stopAssetMcp()) })}><FontAwesomeIcon icon={faStop} />关闭连接</Button></div></div>
       : <form className="mcp-form" onSubmit={(event) => {
         event.preventDefault()

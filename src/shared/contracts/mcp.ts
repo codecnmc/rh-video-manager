@@ -1,5 +1,8 @@
 import { z } from 'zod'
 
+export const defaultMcpName = 'video_workspace_assets'
+export const mcpNameSchema = z.string().regex(/^[A-Za-z0-9_-]{1,48}$/, '连接名称限 1–48 个英文字母、数字、下划线或短横线')
+
 export const assetMcpTokenSchema = z.string().min(32).max(128).regex(/^[A-Za-z0-9_-]+$/, '令牌须为 32–128 位字母、数字、下划线或短横线')
 export const startAssetMcpSchema = z.object({
   publicVoicesEnabled: z.boolean().default(false),
@@ -17,6 +20,7 @@ export const assetMcpPreferencesSchema = z.strictObject({
 })
 export type AssetMcpPreferences = z.infer<typeof assetMcpPreferencesSchema>
 export interface AssetMcpStatus {
+  connectionName?: string
   publicVoicesEnabled?: boolean
   startupError?: string
   enabled: boolean; projectId: string | null; url: string; importDirectory: string;

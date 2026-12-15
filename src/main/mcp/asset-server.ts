@@ -8,7 +8,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { z } from 'zod'
 import { importAssetsSchema, savePromptAssetSchema, updateAssetSchema, replaceAssetFileSchema, resolveAssetPathSchema } from '../../shared/contracts/assets'
-import { assetMcpTokenSchema, startAssetMcpSchema, type AssetMcpStatus, type StartAssetMcp } from '../../shared/contracts/mcp'
+import { defaultMcpName, mcpNameSchema, assetMcpTokenSchema, startAssetMcpSchema, type AssetMcpStatus, type StartAssetMcp } from '../../shared/contracts/mcp'
 import type { LibraryService } from '../modules/assets'
 import type { WorkspaceDraftService } from '../application/workspace-draft-service'
 import { mcpDraftScopeSchema, mcpSaveDraftSchema, mcpReferenceScopeSchema, mcpSaveVideoGroupSchema } from '../../shared/contracts/mcp-video'
@@ -120,9 +120,9 @@ export class AssetMcpServer {
     this.server?.close()
     this.server = null
   }
-  configuration(): string {
+  configuration(name = defaultMcpName): string {
     if (!this.state.enabled) throw new Error('请先开启 MCP')
-    return `[mcp_servers.video_workspace_assets]\nurl = "${this.state.url}"\nhttp_headers = { Authorization = "Bearer ${this.token}" }\n`
+    return `[mcp_servers.${mcpNameSchema.parse(name)}]\nurl = "${this.state.url}"\nhttp_headers = { Authorization = "Bearer ${this.token}" }\n`
   }
   private active(): void {
     if (!this.state.enabled || (this.state.expiresAt !== null && Date.parse(this.state.expiresAt) <= Date.now())) throw new Error('MCP 授权已失效')

@@ -2,7 +2,7 @@ import { clipboard, ClipboardItem, dialog, nativeImage } from 'electron'
 import { z } from 'zod'
 import { assetFilterSchema, importAssetsSchema, autoImportAssetsSchema, importAssetFilesSchema, saveCategorySchema, savePromptAssetSchema, updateAssetSchema, pasteAssetsSchema, moveAssetsSchema } from '../../shared/contracts/assets'
 import { entityIdSchema } from '../../shared/contracts/accounts'
-import { startAssetMcpSchema } from '../../shared/contracts/mcp'
+import { defaultMcpName, startAssetMcpSchema } from '../../shared/contracts/mcp'
 import type { LibraryService } from '../modules/assets'
 import type { WorkspaceService } from '../application/workspace-service'
 import type { AssetMcpServer } from '../mcp/asset-server'
@@ -74,7 +74,8 @@ export function registerLibrary(handle: DesktopHandle, library: LibraryService, 
     if (!png.byteLength) throw new Error('图片编码失败，未修改剪贴板')
     await clipboard.write([new ClipboardItem({ 'image/png': new Blob([png], { type: 'image/png' }) })])
   })
-  handle('mcp:status', async () => mcp.status())
+  const connectionName = () => settings?.preferences().mcpName ?? defaultMcpName
+  handle('mcp:status', async () => ({ ...mcp.status(), connectionName: connectionName() }))
   const configuredSettings = () => {
     if (!settings) throw new Error('MCP 设置存储尚未配置')
     return settings
@@ -111,5 +112,5 @@ export function registerLibrary(handle: DesktopHandle, library: LibraryService, 
     return state
   })
   handle('mcp:stop', async () => { mcp.stop(); return mcp.status() })
-  handle('mcp:copy-config', async () => { clipboard.writeText(mcp.configuration()) })
+  handle('mcp:copy-config', async () => { clipboard.writeText(mcp.configuration(connectionName())) })
 }
