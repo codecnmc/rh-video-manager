@@ -20,7 +20,8 @@ export type SaveWorkflowApplication = z.infer<typeof saveWorkflowApplicationSche
 
 export const saveWorkflowSchema = z.object({
   kind: workflowKindSchema.default('video'), id: z.string().uuid().nullable(), name: z.string().trim().min(1).max(100),
-  accountId: z.string().uuid(),
+  accountIds: z.array(z.string().uuid()).min(1, '请至少选择一个账号')
+    .refine((ids) => new Set(ids).size === ids.length, '所属账号不能重复'),
   workflowId: z.string().trim().regex(/^\d{8,30}$/, '请输入线上工作流 ID'),
   enabled: z.boolean(), isDefault: z.boolean()
 }).refine((value) => !value.isDefault || value.enabled, { path: ['isDefault'], message: '默认工作流必须启用' })

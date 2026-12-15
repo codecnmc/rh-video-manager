@@ -20,13 +20,16 @@ export class SqliteWorkflowRepository implements WorkflowRepository {
       return { ...workflow, accountId, isDefault: accountId !== null && row.is_default === 1, enabled: accountId !== null && workflow.enabled }
     })
   }
-  save(workflow: Workflow): void {
+  save(workflow: Workflow, additional: Workflow[] = []): void {
     this.database.exec('BEGIN IMMEDIATE')
     try {
-      if (workflow.isDefault) this.database.prepare("UPDATE workflows SET is_default = 0 WHERE account_id = ? AND COALESCE(json_extract(data, '$.kind'), 'video') = ?").run(workflow.accountId, workflow.kind ?? 'video')
-      this.database.prepare(`INSERT INTO workflows (id, account_id, workflow_id, is_default, data) VALUES (?, ?, ?, ?, ?)
+      const clearDefault = this.database.prepare("UPDATE workflows SET is_default = 0 WHERE account_id = ? AND COALESCE(json_extract(data, '$.kind'), 'video') = ?")
+      const upsert = this.database.prepare(`INSERT INTO workflows (id, account_id, workflow_id, is_default, data) VALUES (?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET account_id=excluded.account_id, workflow_id=excluded.workflow_id, is_default=excluded.is_default, data=excluded.data`)
-        .run(workflow.id, workflow.accountId, workflow.workflowId, Number(workflow.isDefault), JSON.stringify(workflow))
+      for (const entry of [workflow, ...additional]) {
+        if (entry.isDefault) clearDefault.run(entry.accountId, entry.kind ?? 'video')
+        upsert.run(entry.id, entry.accountId, entry.workflowId, Number(entry.isDefault), JSON.stringify(entry))
+      }
       this.database.exec('COMMIT')
     } catch (error) { this.database.exec('ROLLBACK'); throw error }
   }

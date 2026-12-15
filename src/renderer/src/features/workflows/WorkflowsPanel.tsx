@@ -1,17 +1,17 @@
 import { GenerationSourcesPanel } from './GenerationSourcesPanel'
 import { WorkflowWorkspace } from './WorkflowWorkspace'
 import { WorkflowHistory } from './WorkflowHistory'
-import { SelectOption } from '@/components/ui/select-field'
 import { confirmAction } from '@/components/ui/confirmation'
 import { Input } from '@/components/ui/input'
-import { SelectField } from '@/components/ui/select-field'
+import { SelectField, SelectOption } from '@/components/ui/select-field'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { CheckboxField } from '@/components/ui/checkbox-field'
 import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from '@/components/ui/table'
 import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
-import { faPlus, faPen, faTrash, faMagnifyingGlass, faStar, faCheck, faDownload } from '@fortawesome/free-solid-svg-icons'
+import { faPlus, faPen, faTrash, faMagnifyingGlass, faStar, faCheck, faDownload, faChevronDown } from '@fortawesome/free-solid-svg-icons'
 import { saveWorkflowSchema, type SaveWorkflow, type Workflow } from '@contracts/workflows'
 import type { Account } from '@contracts/accounts'
 import { Button } from '@/components/ui/button'
@@ -22,23 +22,40 @@ function WorkflowForm({ workflow, accountId, accounts, onSave, onClose, onDirty 
   workflow: Workflow | null; accountId: string | undefined; accounts: Account[]
   onSave: (input: SaveWorkflow) => Promise<unknown>; onClose: () => void; onDirty: (value: boolean) => void
 }) {
+  const ownerId = accountId ?? workflow?.accountId
   const form = useForm<SaveWorkflow>({ resolver: zodResolver(saveWorkflowSchema), defaultValues: {
-    kind: workflow?.kind ?? 'video', id: workflow?.id ?? null, accountId: accountId ?? workflow?.accountId ?? '', name: workflow?.name ?? '',
+    kind: workflow?.kind ?? 'video', id: workflow?.id ?? null, accountIds: ownerId ? [ownerId] : [], name: workflow?.name ?? '',
     workflowId: workflow?.workflowId ?? '', enabled: workflow?.enabled ?? true, isDefault: workflow?.isDefault ?? false
   } })
   const [error, setError] = useState('')
+  const selected = form.watch('accountIds')
+  const selectedNames = accounts.filter((account) => selected.includes(account.id)).map((account) => account.name).join('、')
+  const submitting = form.formState.isSubmitting
   useEffect(() => { onDirty(form.formState.isDirty) }, [form.formState.isDirty, onDirty])
   return <form className="management-form" onSubmit={form.handleSubmit(async (input) => {
     try { await onSave(input); onDirty(false); onClose() } catch (failure) { setError(failure instanceof Error ? failure.message : '保存失败') }
   })}><h2>{workflow ? '编辑工作流' : '添加工作流'}</h2><fieldset disabled={form.formState.isSubmitting}>
-    <label className="field-label" htmlFor="workflow-account">所属账号</label>{accountId ? <><Input type="hidden" {...form.register('accountId')} /><Input id="workflow-account" readOnly value={accounts.find((account) => account.id === accountId)?.name ?? ''} /></>
-      : <SelectField id="workflow-account" value={form.watch('accountId')} onChange={(event) => form.setValue('accountId', event.target.value, { shouldDirty: true, shouldValidate: true })}><SelectOption value="">选择账号</SelectOption>{accounts.map((account) => <SelectOption key={account.id} value={account.id}>{account.name}</SelectOption>)}</SelectField>}
+    <label className="field-label" htmlFor="workflow-account">所属账号</label>
+    <Popover>
+      <PopoverTrigger type="button" id="workflow-account" className="ui-select-trigger" title={selectedNames}
+        disabled={submitting || accounts.length === 0} aria-invalid={!!form.formState.errors.accountIds}>
+        <span data-slot="select-value">{selectedNames || '选择账号（可多选）'}</span><FontAwesomeIcon icon={faChevronDown} />
+      </PopoverTrigger>
+      <PopoverContent className="workflow-account-options" align="start" sideOffset={4} aria-label="选择所属账号">
+        {accounts.map((account) => <label key={account.id} className="check-field">
+          <CheckboxField checked={selected.includes(account.id)} disabled={submitting || account.id === accountId}
+            onChange={(event) => form.setValue('accountIds', event.target.checked ? [...selected, account.id] : selected.filter((id) => id !== account.id),
+              { shouldDirty: true, shouldValidate: true })} />
+          {account.name}
+        </label>)}
+      </PopoverContent>
+    </Popover>
     <label className="field-label" htmlFor="workflow-kind">工作流类型</label><SelectField id="workflow-kind" value={form.watch('kind') ?? 'video'} onChange={(event) => form.setValue('kind', saveWorkflowSchema.shape.kind.parse(event.target.value), { shouldDirty: true, shouldValidate: true })}>
       <SelectOption value="video">视频生成</SelectOption><SelectOption value="audio">声音生成 / 克隆</SelectOption></SelectField>
     <label className="field-label" htmlFor="workflow-name">名称</label><Input id="workflow-name" autoFocus {...form.register('name')} />
     <label className="field-label" htmlFor="workflow-id">RunningHub 工作流 ID</label><Input id="workflow-id" inputMode="numeric" {...form.register('workflowId')} />
     <label className="check-field"><CheckboxField  checked={form.watch('enabled')} onChange={(event) => form.setValue('enabled', event.target.checked, { shouldDirty: true })} />启用</label>
-    <label className="check-field"><CheckboxField  checked={form.watch('isDefault')} onChange={(event) => form.setValue('isDefault', event.target.checked, { shouldDirty: true })} />设为该账号同类型默认工作流</label>
+    <label className="check-field"><CheckboxField  checked={form.watch('isDefault')} onChange={(event) => form.setValue('isDefault', event.target.checked, { shouldDirty: true })} />设为所选账号的同类型默认工作流</label>
     {Object.values(form.formState.errors).map((issue, index) => <p className="field-error" key={index}>{issue.message ?? '请检查输入'}</p>)}
     {error && <p className="field-error">{error}</p>}
     <div className="dialog-actions"><Button variant="outline" onClick={async () => {
@@ -86,7 +103,7 @@ export function WorkflowsPanel({ accountId, onDirty, onNotice }: {
         <Button variant="ghost" size="icon" title="设为账号默认" aria-label="设为账号默认" disabled={workflow.provider === 'comfyui' || workflow.kind === 'image' || !workflow.accountId || !workflow.enabled || workflow.isDefault || busy !== null || editing !== undefined} onClick={() => {
           const ownerId = workflow.accountId
           if (!ownerId) return
-          void perform(workflow.id, () => workflows.save({ id: workflow.id, accountId: ownerId, name: workflow.name, workflowId: workflow.workflowId, enabled: true, isDefault: true, kind: workflow.kind ?? 'video' }))
+          void perform(workflow.id, () => workflows.save({ id: workflow.id, accountIds: [ownerId], name: workflow.name, workflowId: workflow.workflowId, enabled: true, isDefault: true, kind: workflow.kind ?? 'video' }))
         }}><FontAwesomeIcon icon={faStar} /></Button>
         <Button variant="ghost" size="icon" title="编辑工作流" aria-label="编辑工作流" disabled={workflow.kind === 'image' || editing !== undefined || busy !== null} onClick={() => workflow.provider === 'comfyui' ? setSourcesOpen(true) : setEditing(workflow)}><FontAwesomeIcon icon={faPen} /></Button>
         <Button variant="ghost" size="icon" title="删除工作流" aria-label="删除工作流" disabled={busy !== null || editing !== undefined} onClick={async () => { if ((await confirmAction(`删除工作流配置「${workflow.name}」？不会删除线上工作流。`))) void perform(workflow.id, () => workflows.remove(workflow.id)) }}><FontAwesomeIcon icon={faTrash} /></Button></div></TableCell>

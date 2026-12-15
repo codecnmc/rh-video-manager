@@ -25,23 +25,45 @@ export class WorkflowService {
     if (!workflow.enabled) throw new Error('工作流已停用')
     return workflow
   }
-  save(input: SaveWorkflow): Workflow[] {
+  save(input: Omit<SaveWorkflow, 'accountIds'> & { accountId: string }): Workflow[] {
+    this.saveForAccounts({ ...input, accountIds: [input.accountId] })
+    return this.list()
+  }
+  private saveForAccounts(input: SaveWorkflow): Workflow[] {
     if (input.kind === 'image') throw new Error('图片工作流模式已停用，原配置和历史记录保留')
     const existing = input.id ? this.get(input.id) : null
     if (existing?.provider === 'comfyui') throw new Error('请在生成来源中编辑本地工作流')
-    if (this.list().some((entry) => entry.id !== input.id && entry.accountId === input.accountId && entry.workflowId === input.workflowId)) throw new Error('该账号的工作流 ID 已存在')
-    const unchanged = existing?.workflowId === input.workflowId && existing.accountId === input.accountId && (existing.kind ?? 'video') === (input.kind ?? 'video')
-    this.repository.save({ application: unchanged ? existing?.application ?? null : null, kind: input.kind ?? 'video', form: unchanged ? existing?.form ?? null : null, id: input.id ?? this.id(), accountId: input.accountId, name: input.name, workflowId: input.workflowId,
-      enabled: input.enabled, isDefault: input.isDefault, capabilities: unchanged ? existing?.capabilities ?? null : null,
-      checkedAt: unchanged ? existing?.checkedAt ?? null : null, error: unchanged ? existing?.error ?? '' : '' })
-    return this.list()
+    const originalOwner = existing?.accountId
+    // 仍选中原账号时保留其配置 ID，避免历史记录和已检测表单被分配给其他账号。
+    const primaryOwner = originalOwner && input.accountIds.includes(originalOwner) ? originalOwner : input.accountIds[0]
+    if (!primaryOwner) throw new Error('请至少选择一个账号')
+    const duplicate = this.list().find((entry) => entry.id !== input.id && entry.accountId &&
+      input.accountIds.includes(entry.accountId) && entry.workflowId === input.workflowId)
+    if (duplicate) throw new Error('所选账号中已有该工作流 ID，请在对应账号的配置中编辑')
+    const kind = input.kind ?? 'video'
+    const makeEntry = (accountId: string): Workflow => {
+      const unchanged = existing?.accountId === accountId && existing.workflowId === input.workflowId && (existing.kind ?? 'video') === kind
+      return { id: accountId === primaryOwner && existing ? existing.id : this.id(), accountId, kind,
+        name: input.name, workflowId: input.workflowId, enabled: input.enabled, isDefault: input.isDefault,
+        application: unchanged ? existing.application ?? null : null, form: unchanged ? existing.form ?? null : null,
+        capabilities: unchanged ? existing.capabilities : null, checkedAt: unchanged ? existing.checkedAt : null,
+        error: unchanged ? existing.error : '' }
+    }
+    const primary = makeEntry(primaryOwner)
+    const additional = input.accountIds.filter((id) => id !== primaryOwner).map(makeEntry)
+    this.repository.save(primary, additional)
+    return [primary, ...additional]
   }
-  async saveAndInspect(input: SaveWorkflow, credential: string): Promise<Workflow[]> {
+  async saveAndInspect(input: SaveWorkflow, credentials: ReadonlyMap<string, string>): Promise<Workflow[]> {
+    if (input.accountIds.some((id) => !credentials.get(id))) throw new Error('所属账号的凭据不可用')
     const previous = input.id ? this.get(input.id) : null
-    const saved = this.save(input)
-    const workflow = saved.find((item) => item.accountId === input.accountId && item.workflowId === input.workflowId)!
-    if (!previous || previous.workflowId !== input.workflowId || previous.accountId !== input.accountId || (previous.kind ?? 'video') !== (input.kind ?? 'video')) return this.inspect(workflow.id, credential)
-    return saved
+    const saved = this.saveForAccounts(input)
+    await Promise.all(saved.map(async (workflow) => {
+      if (workflow.id === previous?.id && workflow.workflowId === previous.workflowId &&
+        workflow.accountId === previous.accountId && workflow.kind === (previous.kind ?? 'video')) return
+      await this.inspect(workflow.id, credentials.get(workflow.accountId!)!)
+    }))
+    return this.list()
   }
   remove(id: string): Workflow[] { if (this.get(id).provider === 'comfyui') this.local?.removeWorkflow(id); else this.repository.remove(id); return this.list() }
   saveApplication(raw: SaveWorkflowApplication): Workflow[] {

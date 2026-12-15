@@ -3,7 +3,7 @@ import type { PreviewCapabilities } from '../../../../shared/contracts/preview'
 
 export interface WorkflowRepository {
   list(): Workflow[]
-  save(workflow: Workflow): void
+  save(workflow: Workflow, additional?: Workflow[]): void
   remove(id: string): void
 }
 export interface WorkflowGateway { inspect(workflowId: string, credential: string): Promise<PreviewCapabilities>; inspectForm?(workflowId: string, credential: string): Promise<WorkflowFormDefinition> }

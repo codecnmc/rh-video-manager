@@ -167,8 +167,10 @@ export function registerWorkbench(workspace: WorkspaceService, previews: Preview
     const parsed = saveWorkflowSchema.parse(input)
     if (parsed.id && personalLibrary?.runs?.hasPending(undefined, parsed.id)) throw new Error('工作流仍有未完成或受理待核对的任务')
     if (parsed.id && generation.hasPending(undefined, undefined, undefined, parsed.id)) throw new Error('该工作流仍有未完成或受理不明的视频任务，暂不能修改')
-    if (!accounts.list().accounts.some((account) => account.id === parsed.accountId)) throw new Error('所属账号不存在')
-    return workflows.saveAndInspect(parsed, accounts.credential(parsed.accountId))
+    const available = new Set(accounts.list().accounts.map((account) => account.id))
+    if (parsed.accountIds.some((id) => !available.has(id))) throw new Error('所属账号不存在')
+    const credentials = new Map(parsed.accountIds.map((id) => [id, accounts.credential(id)] as const))
+    return workflows.saveAndInspect(parsed, credentials)
   })
   handle('workflows:delete', async (input) => {
     const { id } = entityIdSchema.parse(input)

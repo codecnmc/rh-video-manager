@@ -419,6 +419,9 @@ svg { flex-shrink: 0; }
 .account-table .account-delete-action:hover:not(:disabled) { color: #b54b45; background: #fbebea; }
 .management-form { min-width: 0; border-left: 1px solid var(--border); padding-left: 24px; }
 .management-form fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.workflow-account-options { z-index: 1000; width: var(--radix-popover-trigger-width); max-height: min(240px, var(--radix-popover-content-available-height)); overflow: auto; padding: 4px; border: 1px solid var(--border); border-radius: 5px; background: white; box-shadow: 0 4px 16px #26343820; }
+.workflow-account-options .check-field { margin: 0; padding: 7px 9px; border-radius: 4px; overflow-wrap: anywhere; }
+.workflow-account-options .check-field:hover, .workflow-account-options .check-field:focus-within { background: var(--primary-soft); }
 /* 来源与规则使用独立布局，避免侧栏表单样式将字段拉成整页纵向长表单。 */
 .generation-sources-page { --generation-panel-bg: #f7f9fa; }
 .generation-sources-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0 24px; }
