@@ -28,6 +28,7 @@ export const saveWorkflowSchema = z.object({
 export const inspectWorkflowSchema = z.object({ id: z.string().uuid() })
 export type SaveWorkflow = z.input<typeof saveWorkflowSchema>
 export interface Workflow {
+  purpose?: 'video' | 'voice-clone' | 'voice-design' | 'audio'
   provider?: 'runninghub' | 'comfyui'
   sourceId?: string
   sourceName?: string
@@ -36,4 +37,12 @@ export interface Workflow {
   kind?: WorkflowKind
   form?: WorkflowFormDefinition | null
   application?: WorkflowApplication | null
+}
+
+export function voiceWorkflowPurpose(workflow: Workflow): 'voice-design' | 'voice-clone' | null {
+  if ((workflow.kind ?? 'video') !== 'audio') return null
+  if (workflow.purpose === 'voice-clone' || workflow.purpose === 'voice-design') return workflow.purpose
+  if (workflow.workflowId === '2120362280813682689' || /克隆|clone/i.test(workflow.name)) return 'voice-clone'
+  if (workflow.workflowId === '2120361636077850626' || /音色设计|voice.?design/i.test(workflow.name)) return 'voice-design'
+  return null
 }

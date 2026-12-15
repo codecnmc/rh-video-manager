@@ -89,7 +89,7 @@ export class GenerationSourcesService {
   }
   listWorkflows(): Workflow[] {
     return this.list().sources.flatMap((source) => (source.workflows ?? []).map((workflow) => ({
-      id: workflow.id, accountId: source.id, workflowId: workflow.id, name: workflow.name, kind: workflow.kind,
+      id: workflow.id, accountId: source.id, workflowId: workflow.id, name: workflow.name, kind: workflow.kind, ...(workflow.purpose ? { purpose: workflow.purpose } : {}),
       provider: 'comfyui' as const, sourceId: source.id, sourceName: source.name,
       enabled: source.enabled && workflow.enabled, isDefault: false, capabilities: null,
       checkedAt: workflow.checkedAt ?? null, error: workflow.error ?? '', form: workflow.form ?? null, application: workflow.application ?? null

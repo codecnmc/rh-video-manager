@@ -1,4 +1,17 @@
 import type { WorkflowApplication, WorkflowFormDefinition } from '../../../../shared/contracts/workflows'
+import { workflowApplicationFieldSchema } from '../../../../shared/contracts/workflows'
+import initialApplications from './initial-workflow-applications.json'
+
+export function initialWorkflowApplication(workflowId: string, form: WorkflowFormDefinition): WorkflowApplication {
+  const preset = Object.entries(initialApplications).find(([id]) => id === workflowId)?.[1]
+  if (!preset) return suggestWorkflowApplication(form)
+  const fields = preset.map((field) => workflowApplicationFieldSchema.parse(field))
+  // 只按线上检测得到的稳定字段键匹配，不猜测节点或把旧字段配置套到新输入。
+  const compatible = fields.length === form.fields.length && form.fields.every((field) => fields.some((entry) =>
+    entry.key === field.key && typeof entry.defaultValue === typeof field.defaultValue))
+  return compatible ? { fields, updatedAt: new Date().toISOString(), needsReview: false }
+    : { ...suggestWorkflowApplication(form), needsReview: true }
+}
 
 export function suggestWorkflowApplication(form: WorkflowFormDefinition): WorkflowApplication {
   return { updatedAt: '', needsReview: false, fields: form.fields.map((field): WorkflowApplication['fields'][number] => {

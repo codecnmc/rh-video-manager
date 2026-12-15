@@ -21,6 +21,12 @@ import type { ImageAccount, SaveImageAccount, ImageBoard, CreateImageBoard, Imag
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string }
 
 export interface DesktopApi {
+  initializationStatus(): Promise<Result<import('./initialization').InitializationStatus>>
+  initializeSource(input: import('./initialization').InitializeSource): Promise<Result<void>>
+  initializeIntegrations(input: import('./initialization').InitializeIntegrations): Promise<Result<import('./initialization').InitializationIntegrationResult>>
+  chooseInitialDataDirectory(): Promise<Result<string | null>>
+  cancelInitialDataDirectory(): Promise<Result<void>>
+  completeInitialization(input: { sidebarModules: import('./settings').SidebarModule[] }): Promise<Result<void>>
   resolveGenerationTarget(input: { resolution: '480P' | '720P' | '1080P'; target?: import('./generation-sources').GenerationTarget }): Promise<Result<{ target: import('./generation-sources').GenerationTarget; name: string; revision: number; comfyBusy?: boolean | null }>>
   generationSources(): Promise<Result<import('./generation-sources').RoutingSettings>>
   saveGenerationSources(input: import('./generation-sources').RoutingSettings): Promise<Result<import('./generation-sources').RoutingSettings>>

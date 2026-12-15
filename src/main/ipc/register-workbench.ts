@@ -48,6 +48,8 @@ import type { ImageGenerationService } from '../modules/image-generation'
 import { registerImageGeneration } from './register-image-generation'
 import { registerWorkbenchWindows, type WorkbenchWindowHost } from './register-workbench-windows'
 import { registerWindowClose, type WindowClosePromptHost } from './register-window-close'
+import type { InitializationService } from '../application/initialization-service'
+import { registerInitialization } from './register-initialization'
 
 export function registerWorkbench(workspace: WorkspaceService, previews: PreviewService, allowedUrl: (url: string) => boolean,
   accounts: AccountService, workflows: WorkflowService, references: ReferenceService, library: LibraryService, mcp: AssetMcpServer,
@@ -55,7 +57,7 @@ export function registerWorkbench(workspace: WorkspaceService, previews: Preview
   prepareDownload: (media: PreviewMedia) => PreviewMedia = (media) => media,
   readTaskDiagnostics: (task: PreviewSnapshot) => string = () => { throw new Error('任务日志尚未配置') },
   personalLibrary?: { library: ScriptLibraryService; settings: SettingsService; pages: ExtensionPageService; assembly?: AssemblyService; assemblyExport?: AssemblyExportService; assemblyRenderer?: (ffmpeg: string, ffprobe: string) => AssemblyRenderer;
-    sources?: GenerationSourcesService; runs?: WorkflowRunService; voices?: VoiceService; mediaEngine?: MediaEngine; migration?: MigrationService; skills?: BuiltinSkillService; images?: ImageGenerationService; assemblyWindows?: AssemblyWindowHost; workbenchWindows?: WorkbenchWindowHost; closePrompts?: WindowClosePromptHost }): void {
+    initialization?: InitializationService; sources?: GenerationSourcesService; runs?: WorkflowRunService; voices?: VoiceService; mediaEngine?: MediaEngine; migration?: MigrationService; skills?: BuiltinSkillService; images?: ImageGenerationService; assemblyWindows?: AssemblyWindowHost; workbenchWindows?: WorkbenchWindowHost; closePrompts?: WindowClosePromptHost }): void {
   const handle = <T>(channel: string, action: (input: unknown, window: BrowserWindow) => Promise<T>) => {
     ipcMain.handle(channel, async (event, input: unknown): Promise<Result<T>> => {
       const window = BrowserWindow.fromWebContents(event.sender)
@@ -65,6 +67,9 @@ export function registerWorkbench(workspace: WorkspaceService, previews: Preview
       if (!window || !frame || frame !== event.sender.mainFrame || !expected || new URL(frame.url).href.split('#')[0] !== new URL(expected).href.split('#')[0]) {
         return { ok: false, error: '请求来源不受信任' }
       }
+      const initializing = new URL(frame.url).hash === '#initialization'
+      const setupChannels = ['initialization:', 'skills:installed', 'window:', 'generation-sources:import-workflow', 'generation-sources:list', 'accounts:list', 'mcp:copy-config', 'mcp:choose-directory', 'mcp:preferences', 'mcp:status']
+      if (initializing && !setupChannels.some((prefix) => channel.startsWith(prefix)) || !initializing && channel.startsWith('initialization:') && channel !== 'initialization:status') return { ok: false, error: '此操作仅限初始化窗口' }
       try { personalLibrary?.migration?.assertAvailable(); return { ok: true, value: await action(input, window) } }
       catch (error) {
         if (error instanceof z.ZodError) return { ok: false, error: '输入格式不正确，请检查字段内容' }
@@ -73,6 +78,7 @@ export function registerWorkbench(workspace: WorkspaceService, previews: Preview
       }
     })
   }
+  if (personalLibrary?.initialization) registerInitialization(handle, personalLibrary.initialization)
   if (personalLibrary?.sources) {
     const sources = personalLibrary.sources
     handle('generation-sources:resolve', async (input) => {

@@ -1,0 +1,12 @@
+[
+  {
+    "file": "sample-reference-1.png",
+    "kind": "image",
+    "label": "<Picture 1>"
+  },
+  {
+    "file": "sample-reference-2.png",
+    "kind": "image",
+    "label": "<Picture 2>"
+  }
+]

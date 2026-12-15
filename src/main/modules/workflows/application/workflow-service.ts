@@ -1,5 +1,5 @@
 import { saveWorkflowApplicationSchema, type SaveWorkflowApplication, type SaveWorkflow, type Workflow, type WorkflowTemplate } from '../../../../shared/contracts/workflows'
-import { reconcileWorkflowApplication, suggestWorkflowApplication } from './workflow-application'
+import { initialWorkflowApplication, reconcileWorkflowApplication, suggestWorkflowApplication } from './workflow-application'
 import type { WorkflowGateway, WorkflowRepository, LocalWorkflowCatalog } from '../ports/workflows'
 import { WorkflowInspectionError } from '../ports/workflows'
 
@@ -95,7 +95,7 @@ export class WorkflowService {
       const current = this.list().find((entry) => entry.id === id)
       if (current?.workflowId === original.workflowId && current.accountId === original.accountId && (current.kind ?? 'video') === (original.kind ?? 'video')) {
         const changed = JSON.stringify(current.form?.fields) !== JSON.stringify(form?.fields)
-        const application = !form ? null : changed && current.form ? reconcileWorkflowApplication(form, current.application, current.form) : current.application ?? suggestWorkflowApplication(form)
+        const application = !form ? null : changed && current.form ? reconcileWorkflowApplication(form, current.application, current.form) : current.application ?? initialWorkflowApplication(original.workflowId, form)
         this.repository.save({ ...current, application, capabilities, form: form ?? null, checkedAt: new Date().toISOString(), error: '' })
       }
     } catch (error) {

@@ -6,18 +6,20 @@ import { Input } from '@/components/ui/input'
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { faFilm, faPlus, faChevronDown, faBookOpen, faVideo, faImage, faImages, faListCheck, faClapperboard,
-  faDiagramProject, faUsers, faPlug, faGear, faRotateRight, faTriangleExclamation, faXmark, faTrash, faPuzzlePiece, faPen, faBars, faAnglesLeft, faArrowUpRightFromSquare, faEllipsis, faLayerGroup, faMicrophone, faChartColumn } from '@fortawesome/free-solid-svg-icons'
+  faGear, faRotateRight, faTriangleExclamation, faXmark, faTrash, faPuzzlePiece, faPen, faBars, faAnglesLeft, faArrowUpRightFromSquare, faEllipsis, faMicrophone } from '@fortawesome/free-solid-svg-icons'
 import type { Project, Workspace } from '@contracts/workspace'
 import type { VideoDraft } from '@contracts/video'
 import type { PreviewKind, PreviewNotificationTarget, PreviewSnapshot } from '@contracts/preview'
 import { Button } from '@/components/ui/button'
-import { AccountsPanel, PoolStatus } from '@/features/accounts'
+import { AccountsPanel, PoolStatus, useAccounts } from '@/features/accounts'
 import { AnalyticsPanel } from '@/features/analytics'
-import { WorkflowsPanel } from '@/features/workflows'
+import { WorkflowsPanel, VoiceWorkflowPage, useWorkflows } from '@/features/workflows'
+import { voiceWorkflowPurpose } from '@contracts/workflows'
+import { sidebarModuleSchema, type SidebarModule } from '@contracts/settings'
 import { LibraryPanel } from '@/features/assets'
 import { AssetMcpPanel } from '@/features/mcp'
 import { ExtensionsPanel, ExtensionPage, useExtensions } from '@/features/extensions'
-import { SettingsPanel, FirstUseGuide, type GuideView } from '@/features/settings'
+import { SettingsPanel, FirstUseGuide, usePreferences, type GuideView } from '@/features/settings'
 import { SkillsPanel } from '@/features/skills'
 import { TutorialPage } from '@/features/tutorial'
 import { useWorkspace } from './use-workspace'
@@ -41,6 +43,7 @@ import { desktop, unwrap } from '@/shared/lib/desktop'
 import type { WorkbenchWindowContext, WorkbenchWindowTarget } from '@contracts/workbench-windows'
 import { useWorkbenchWindows } from './use-workbench-windows'
 import { SidebarWindowMenu } from './components/SidebarWindowMenu'
+import { ManagementMenu } from './components/ManagementMenu'
 
 // 保留隐藏页的未保存会话，但不让工作台轮询和其他页面输入穿透到剪辑树。
 const RetainedAssemblyPage = memo(function RetainedAssemblyPage({ projectId, active, windowRequest, onDirty, onNotice }: {
@@ -86,7 +89,6 @@ export function Workbench() {
 
 function WorkbenchContent({ detached }: { detached: boolean }) {
   const [guideOpen, setGuideOpen] = useState(false)
-  const [managementOpen, setManagementOpen] = useState(false)
   const [projectActionsOpen, setProjectActionsOpen] = useState(false)
   const [dirty, setDirty] = useState(false)
   const [assemblyProjects, setAssemblyProjects] = useState<Array<string | null>>([])
@@ -102,6 +104,12 @@ function WorkbenchContent({ detached }: { detached: boolean }) {
   const previews = usePreviews()
   const ui = useWorkbenchUi()
   const extensions = useExtensions()
+  const preferences = usePreferences()
+  const workflows = useWorkflows()
+  const accounts = useAccounts()
+  const showModule = (module: SidebarModule) => guideOpen || (preferences.data?.sidebarModules ?? sidebarModuleSchema.options).includes(module)
+  const hasVoiceWorkflow = (purpose: 'voice-design' | 'voice-clone') => workflows.data?.some((workflow) => workflow.enabled && voiceWorkflowPurpose(workflow) === purpose &&
+    (workflow.provider === 'comfyui' || accounts.data?.accounts.some((account) => account.id === workflow.accountId && account.enabled)))
   const [extensionSelection, setExtensionSelection] = useState<{ extensionId: string; pageId: string } | null>(null)
   const [renamingProject, setRenamingProject] = useState<{ id: string; name: string } | null>(null)
   const [notice, setNoticeState] = useState({ message: '', revision: 0 })
@@ -144,13 +152,7 @@ function WorkbenchContent({ detached }: { detached: boolean }) {
   const preview = draftTasks.find((task) => task.id === activeTask) ?? draftTasks[0]
   const selectedExtension = extensions.data?.find((item) => item.id === extensionSelection?.extensionId)
   const extensionTitle = selectedExtension?.manifest.contributes.pages?.find((page) => page.id === extensionSelection?.pageId)?.title ?? '插件页面'
-  const headings = { voices: '公共音色库', tutorial: '使用教程', video: '视频生成', 'image-generation': '素材生成', assembly: '排片剪辑库', 'script-library': '剧本库', settings: '设置', skills: 'Skill', 'extension-page': extensionTitle, assets: '素材库', accounts: '账号池', workflows: '工作流', analytics: '统计与分析', mcp: 'MCP', extensions: '插件', tasks: '任务队列' }
-  const managementActive = ['workflows', 'accounts', 'analytics', 'mcp', 'skills', 'extensions'].includes(ui.view)
-
-  useEffect(() => {
-    // 引导或其他入口进入管理页时展开分组，避免当前页面的菜单被隐藏。
-    if (managementActive) setManagementOpen(true)
-  }, [ui.view, managementActive])
+  const headings = { 'voice-design': '音色设计', 'voice-clone': '声音克隆', voices: '公共音色库', tutorial: '使用教程', video: '视频生成', 'image-generation': '素材生成', assembly: '排片剪辑库', 'script-library': '剧本库', settings: '设置', skills: 'Skill', 'extension-page': extensionTitle, assets: '素材库', accounts: '账号池', workflows: '工作流', analytics: '统计与分析', mcp: 'MCP', extensions: '插件', tasks: '任务队列' }
 
   useEffect(() => {
     if (detached || !data) return
@@ -221,14 +223,12 @@ function WorkbenchContent({ detached }: { detached: boolean }) {
   async function navigateGuide(view: GuideView): Promise<boolean> {
     if (ui.view === view) {
       if (ui.sidebarCollapsed) ui.toggleSidebar()
-      if (['accounts', 'workflows', 'mcp'].includes(view)) setManagementOpen(true)
       return true
     }
     let changed = false
     await navigate(() => {
       ui.setView(view)
       if (ui.sidebarCollapsed) ui.toggleSidebar()
-      if (['accounts', 'workflows', 'mcp'].includes(view)) setManagementOpen(true)
       changed = true
     })
     return changed
@@ -402,29 +402,19 @@ function WorkbenchContent({ detached }: { detached: boolean }) {
           {!data.projects.length && <SelectOption value="">暂无项目</SelectOption>}{data.projects.map((item) => <SelectOption key={item.id} value={item.id}>{item.name}</SelectOption>)}</SelectField></div>
       <div className="primary-navigation">
         <div className="sidebar-group-label">创作</div>
-        <SidebarWindowMenu disabled={openingSidebarWindow} onOpen={() => void openSidebarWindow('video')}><Button data-guide-target="video" variant="unstyled" title="视频生成 · 右键可在新窗口打开" aria-label="视频生成" className={`nav-item ${ui.view === 'video' ? 'active' : ''}`} onClick={() => navigate(() => ui.setView('video'))}><FontAwesomeIcon icon={faVideo} /><span>视频生成</span></Button></SidebarWindowMenu>
-        <SidebarWindowMenu onOpen={() => void openSidebarWindow('assembly')}><Button variant="unstyled" title="排片剪辑库 · 右键可在新窗口打开" aria-label="排片剪辑库" className={`nav-item ${ui.view === 'assembly' ? 'active' : ''}`} onClick={() => navigate(() => ui.setView('assembly'))}><FontAwesomeIcon icon={faClapperboard} /><span>排片剪辑库</span></Button></SidebarWindowMenu>
-        <SidebarWindowMenu disabled={openingSidebarWindow} onOpen={() => void openSidebarWindow('image-generation')}><Button data-guide-target="image-generation" variant="unstyled" title="素材生成 · 右键可在新窗口打开" aria-label="素材生成" className={`nav-item ${ui.view === 'image-generation' ? 'active' : ''}`} onClick={() => navigate(() => ui.setView('image-generation'))}><FontAwesomeIcon icon={faImage} /><span>素材生成</span></Button></SidebarWindowMenu>
-        <Button data-guide-target="assets" variant="unstyled" title="素材库" aria-label="素材库" className={`nav-item ${ui.view === 'assets' ? 'active' : ''}`} onClick={() => navigate(() => ui.setView('assets'))}><FontAwesomeIcon icon={faImages} /><span>素材库</span></Button>
-        <SidebarWindowMenu disabled={openingSidebarWindow} onOpen={() => void openSidebarWindow('script-library')}><Button variant="unstyled" title="剧本库 · 右键可在新窗口打开" aria-label="剧本库" className={`nav-item ${ui.view === 'script-library' ? 'active' : ''}`} onClick={() => navigate(() => ui.setView('script-library'))}><FontAwesomeIcon icon={faBookOpen} /><span>剧本库</span></Button></SidebarWindowMenu>
+        {showModule('video') && <SidebarWindowMenu disabled={openingSidebarWindow} onOpen={() => void openSidebarWindow('video')}><Button data-guide-target="video" variant="unstyled" title="视频生成 · 右键可在新窗口打开" aria-label="视频生成" className={`nav-item ${ui.view === 'video' ? 'active' : ''}`} onClick={() => navigate(() => ui.setView('video'))}><FontAwesomeIcon icon={faVideo} /><span>视频生成</span></Button></SidebarWindowMenu>}
+        {showModule('assembly') && <SidebarWindowMenu onOpen={() => void openSidebarWindow('assembly')}><Button variant="unstyled" title="排片剪辑库 · 右键可在新窗口打开" aria-label="排片剪辑库" className={`nav-item ${ui.view === 'assembly' ? 'active' : ''}`} onClick={() => navigate(() => ui.setView('assembly'))}><FontAwesomeIcon icon={faClapperboard} /><span>排片剪辑库</span></Button></SidebarWindowMenu>}
+        {showModule('image-generation') && <SidebarWindowMenu disabled={openingSidebarWindow} onOpen={() => void openSidebarWindow('image-generation')}><Button data-guide-target="image-generation" variant="unstyled" title="素材生成 · 右键可在新窗口打开" aria-label="素材生成" className={`nav-item ${ui.view === 'image-generation' ? 'active' : ''}`} onClick={() => navigate(() => ui.setView('image-generation'))}><FontAwesomeIcon icon={faImage} /><span>素材生成</span></Button></SidebarWindowMenu>}
+        {showModule('assets') && <Button data-guide-target="assets" variant="unstyled" title="素材库" aria-label="素材库" className={`nav-item ${ui.view === 'assets' ? 'active' : ''}`} onClick={() => navigate(() => ui.setView('assets'))}><FontAwesomeIcon icon={faImages} /><span>素材库</span></Button>}
+        {showModule('script-library') && <SidebarWindowMenu disabled={openingSidebarWindow} onOpen={() => void openSidebarWindow('script-library')}><Button variant="unstyled" title="剧本库 · 右键可在新窗口打开" aria-label="剧本库" className={`nav-item ${ui.view === 'script-library' ? 'active' : ''}`} onClick={() => navigate(() => ui.setView('script-library'))}><FontAwesomeIcon icon={faBookOpen} /><span>剧本库</span></Button></SidebarWindowMenu>}
         {(extensions.data ?? []).filter((extension) => extension.enabled).flatMap((extension) => (extension.manifest.contributes.pages ?? []).map((page) =>
           <Button variant="unstyled" key={`${extension.id}/${page.id}`} title={`${extension.manifest.displayName} · ${page.title}`} className={`nav-item ${ui.view === 'extension-page' && extensionSelection?.pageId === page.id ? 'active' : ''}`} onClick={() => navigate(() => { setExtensionSelection({ extensionId: extension.id, pageId: page.id }); ui.setView('extension-page') })}><FontAwesomeIcon icon={faPuzzlePiece} /><span>{page.title}</span></Button>))}
-        <Button variant="unstyled" title="公共音色库" aria-label="公共音色库" className={`nav-item ${ui.view === 'voices' ? 'active' : ''}`} onClick={() => navigate(() => ui.setView('voices'))}><FontAwesomeIcon icon={faMicrophone} /><span>公共音色库</span></Button>
-      </div>
-      <div className="sidebar-management">
-        <Button variant="unstyled" title="展开或收起管理工具" aria-label="管理工具" aria-expanded={managementOpen} aria-controls="sidebar-management-items" className={`nav-item sidebar-group-toggle ${managementActive && !managementOpen ? 'active' : ''}`} onClick={() => setManagementOpen((value) => !value)}><FontAwesomeIcon icon={faLayerGroup} /><span>管理</span><FontAwesomeIcon className="sidebar-group-chevron" icon={faChevronDown} rotation={managementOpen ? 180 : undefined} /></Button>
-        <div id="sidebar-management-items" hidden={!managementOpen}>
-        <Button data-guide-target="workflows" variant="unstyled" title="工作流" aria-label="工作流" className={`nav-item ${ui.view === 'workflows' ? 'active' : ''}`} onClick={() => navigate(() => ui.setView('workflows'))}><FontAwesomeIcon icon={faDiagramProject} /><span>工作流</span></Button>
-        <Button variant="unstyled" title="统计与分析" aria-label="统计与分析" className={`nav-item ${ui.view === 'analytics' ? 'active' : ''}`} onClick={() => navigate(() => ui.setView('analytics'))}><FontAwesomeIcon icon={faChartColumn} /><span>统计与分析</span></Button>
-        <Button data-guide-target="accounts" variant="unstyled" title="账号池" aria-label="账号池" className={`nav-item ${ui.view === 'accounts' ? 'active' : ''}`} onClick={() => navigate(() => ui.setView('accounts'))}><FontAwesomeIcon icon={faUsers} /><span>账号池</span></Button>
-        <Button data-guide-target="mcp" variant="unstyled" title="MCP" aria-label="MCP" className={`nav-item ${ui.view === 'mcp' ? 'active' : ''}`} onClick={() => navigate(() => ui.setView('mcp'))}><FontAwesomeIcon icon={faPlug} /><span>MCP</span></Button>
-        <Button variant="unstyled" title="Skill" aria-label="Skill" className={`nav-item ${ui.view === 'skills' ? 'active' : ''}`} onClick={() => navigate(() => ui.setView('skills'))}><FontAwesomeIcon icon={faBookOpen} /><span>Skill</span></Button>
-        </div>
+        {showModule('voices') && <Button variant="unstyled" title="公共音色库" aria-label="公共音色库" className={`nav-item ${ui.view === 'voices' ? 'active' : ''}`} onClick={() => navigate(() => ui.setView('voices'))}><FontAwesomeIcon icon={faMicrophone} /><span>公共音色库</span></Button>}
+        {(['voice-design', 'voice-clone'] as const).filter((purpose) => showModule(purpose) && hasVoiceWorkflow(purpose)).map((purpose) => <Button key={purpose} variant="unstyled" title={headings[purpose]} aria-label={headings[purpose]} className={`nav-item ${ui.view === purpose ? 'active' : ''}`} onClick={() => navigate(() => ui.setView(purpose))}><FontAwesomeIcon icon={faMicrophone} /><span>{headings[purpose]}</span></Button>)}
       </div>
       <div className="sidebar-bottom">
         <Button data-guide-target="tasks" variant="unstyled" title="任务队列" aria-label="任务队列" className={`nav-item ${ui.view === 'tasks' ? 'active' : ''}`} onClick={() => navigate(() => ui.setView('tasks'))}><FontAwesomeIcon icon={faListCheck} /><span>任务队列</span><span className="nav-count">{previews.data ? allTasks.length : '未读取'}</span></Button>
         <Button variant="unstyled" title="使用教程" aria-label="使用教程" className={`nav-item ${ui.view === 'tutorial' ? 'active' : ''}`} onClick={() => navigate(() => ui.setView('tutorial'))}><FontAwesomeIcon icon={faBookOpen} /><span>使用教程</span></Button>
-        <Button variant="unstyled" title="设置" aria-label="设置" className={`nav-item ${ui.view === 'settings' ? 'active' : ''}`} onClick={() => navigate(() => ui.setView('settings'))}><FontAwesomeIcon icon={faGear} /><span>设置</span></Button>
       </div></div><PoolStatus onNotice={setNotice} /><div className="local-status"><span className="ready-dot" /><span>SQLite · 本地存储</span></div>
     </aside>
     <main className="workspace-content">{ui.view !== 'image-generation' && workspaceHeader}
@@ -432,7 +422,7 @@ function WorkbenchContent({ detached }: { detached: boolean }) {
         const active = ui.view === 'assembly' && id === (project?.id ?? null)
         return <RetainedAssemblyPage key={id ?? 'public'} projectId={id} active={active} windowRequest={assemblyWindowRequests[id ?? 'public'] ?? 0} onDirty={onAssemblyDirty} onNotice={setNotice} />
       })}
-      {ui.view === 'voices' ? <VoiceLibrary projectId={project?.id ?? null} onNotice={setNotice} /> : ui.view === 'tutorial' ? <TutorialPage onNavigate={(view) => { void navigate(() => ui.setView(view)) }} />
+      {ui.view === 'voice-design' || ui.view === 'voice-clone' ? <VoiceWorkflowPage key={`${ui.view}-${editorVersion}`} purpose={ui.view} onDirty={onDirty} onNotice={setNotice} onBack={() => { void navigate(() => ui.setView('workflows')) }} /> : ui.view === 'voices' ? <VoiceLibrary projectId={project?.id ?? null} onNotice={setNotice} /> : ui.view === 'tutorial' ? <TutorialPage onNavigate={(view) => { void navigate(() => ui.setView(view)) }} />
         : ui.view === 'accounts' ? <AccountsPanel key={`accounts-${editorVersion}`} onDirty={onDirty} onNotice={setNotice} renderWorkflows={(account, onWorkflowDirty) => <WorkflowsPanel accountId={account.id} onDirty={onWorkflowDirty} onNotice={setNotice} />} />
         : ui.view === 'analytics' ? <AnalyticsPanel projects={data.projects} tasks={previews.data} taskError={previews.error} />
         : ui.view === 'workflows' ? <WorkflowsPanel key={`workflows-${editorVersion}`} onDirty={onDirty} onNotice={setNotice} />
@@ -488,7 +478,8 @@ function WorkbenchContent({ detached }: { detached: boolean }) {
       onSelect={selectTask} onDisconnect={previews.disconnect} onNotice={setNotice} actions={<>
         <Button variant="ghost" size="icon" title="打开完整任务队列" aria-label="打开完整任务队列" onClick={() => navigate(() => ui.setView('tasks'))}><FontAwesomeIcon icon={faListCheck} /></Button>
         <Button variant="ghost" size="icon" title="关闭任务浮窗" aria-label="关闭任务浮窗" onClick={() => ui.setQueueOpen(false)}><FontAwesomeIcon icon={faXmark} /></Button></>} /></TaskQueuePopover>
-    <FirstUseGuide autoStart={!detached} requested={guideOpen} onClose={() => setGuideOpen(false)} onComplete={() => navigateGuide('tutorial')} onNavigate={navigateGuide} activeView={ui.view} />
+    <ManagementMenu view={ui.view} onNavigate={(view) => { void navigate(() => ui.setView(view)) }} />
+    <FirstUseGuide autoStart={false} requested={guideOpen} onClose={() => setGuideOpen(false)} onComplete={() => navigateGuide('tutorial')} onNavigate={navigateGuide} activeView={ui.view} />
     {notice.message && <div key={notice.revision} className="toast" role="status"><span>{notice.message}</span><Button variant="ghost" size="icon" title="关闭通知" aria-label="关闭通知" onClick={() => setNotice('')}><FontAwesomeIcon icon={faXmark} /></Button></div>}
     {ui.dialog === 'project' && <NameDialog title="新建项目" onClose={() => ui.setDialog(null)} onCreate={createEntity} />}
     {managingGroups && !groupDialog && <Dialog title="管理分组" onClose={() => { if (!busy) setManagingGroups(false) }}>

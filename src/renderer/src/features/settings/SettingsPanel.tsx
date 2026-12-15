@@ -3,8 +3,8 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
-import { faFolderOpen, faDownload, faUpload, faFloppyDisk, faRotateLeft } from '@fortawesome/free-solid-svg-icons'
-import { appPreferencesSchema, type AppPreferences } from '@contracts/settings'
+import { faCircleNotch, faFolderOpen, faDownload, faUpload, faFloppyDisk, faRotateLeft } from '@fortawesome/free-solid-svg-icons'
+import { appPreferencesSchema, defaultSidebarModules, sidebarModuleSchema, sidebarModuleLabels, type AppPreferences } from '@contracts/settings'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { CheckboxField } from '@/components/ui/checkbox-field'
@@ -23,7 +23,7 @@ function PreferencesForm({ preferences, onDirty, onSaved }: { preferences: AppPr
   useEffect(() => { onDirty(form.formState.isDirty) }, [form.formState.isDirty, onDirty])
   return <form onSubmit={form.handleSubmit(async (input) => {
     setError('')
-    try { const saved = unwrap(await desktop().saveAppPreferences({ editorMode: input.editorMode, editorFontSize: input.editorFontSize, taskNotifications: input.taskNotifications, mcpAutoStart: input.mcpAutoStart ?? true })); form.reset(saved); onSaved(saved) }
+    try { const saved = unwrap(await desktop().saveAppPreferences({ editorMode: input.editorMode, editorFontSize: input.editorFontSize, taskNotifications: input.taskNotifications, mcpAutoStart: input.mcpAutoStart ?? true, sidebarModules: [...(input.sidebarModules ?? defaultSidebarModules)] })); form.reset(saved); onSaved(saved) }
     catch (failure) { setError(failure instanceof Error ? failure.message : '设置保存失败') }
   })}><fieldset disabled={form.formState.isSubmitting}><section className="settings-section"><h3>常规设置</h3>
     <h4>编辑器</h4>
@@ -32,9 +32,14 @@ function PreferencesForm({ preferences, onDirty, onSaved }: { preferences: AppPr
     <h4>通知与启动</h4>
     <div className="settings-row"><label htmlFor="task-notification">视频任务完成与失败通知</label><CheckboxField id="task-notification" checked={form.watch('taskNotifications')} onChange={(event) => form.setValue('taskNotifications', event.target.checked, { shouldDirty: true })} /></div>
     <div className="settings-row"><label htmlFor="mcp-auto-start">启动时自动开启已配置的 MCP</label><CheckboxField id="mcp-auto-start" checked={form.watch('mcpAutoStart') ?? true} onChange={(event) => form.setValue('mcpAutoStart', event.target.checked, { shouldDirty: true })} /></div>
+    <h4>显示设置</h4><p className="muted">选择左侧常用模块；音色设计与声音克隆在配置对应工作流后显示。管理工具位于标题栏。</p>
+    <div className="settings-module-options">{sidebarModuleSchema.options.map((id) => <label className="check-field" key={id}><CheckboxField checked={(form.watch('sidebarModules') ?? defaultSidebarModules).includes(id)} onChange={(event) => {
+      const current = form.getValues('sidebarModules') ?? defaultSidebarModules
+      form.setValue('sidebarModules', event.target.checked ? [...current, id] : current.filter((item) => item !== id), { shouldDirty: true })
+    }} />{sidebarModuleLabels[id]}</label>)}</div>
     {(error || Object.keys(form.formState.errors).length > 0) && <p className="field-error" role="alert">{error || '字号应为 12 至 24 的整数'}</p>}
     <div className="button-row settings-form-actions"><Button variant="outline" disabled={!form.formState.isDirty} onClick={() => { form.reset(); setError('') }}><FontAwesomeIcon icon={faRotateLeft} />还原</Button>
-      <Button type="submit" disabled={!form.formState.isDirty}><FontAwesomeIcon icon={faFloppyDisk} />保存设置</Button></div>
+      <Button type="submit" disabled={!form.formState.isDirty}><FontAwesomeIcon icon={form.formState.isSubmitting ? faCircleNotch : faFloppyDisk} spin={form.formState.isSubmitting} />{form.formState.isSubmitting ? '正在保存…' : '保存设置'}</Button></div>
   </section></fieldset></form>
 }
 

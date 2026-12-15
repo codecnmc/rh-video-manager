@@ -6,6 +6,7 @@ import { initializeWorkbench } from './bootstrap/workbench'
 import { join } from 'node:path'
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs'
 import { dataProfileDirectory } from './bootstrap/data-profile'
+import { activateDataLocation } from './bootstrap/data-location'
 
 let tray: Tray | undefined
 let startupConfigurationError = false
@@ -14,7 +15,8 @@ let startupStage = 'configuration'
 
 // 品牌改名不迁移数据，继续使用原目录中的项目、加密账号和偏好。
 try {
-  const metadata: unknown = app.isPackaged ? JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8')) : {}
+  const metadata: unknown = app.isPackaged ? JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8'))
+    : process.env.WORKBENCH_DATA_PROFILE ? { workbenchDataProfile: process.env.WORKBENCH_DATA_PROFILE } : {}
   app.setPath('userData', dataProfileDirectory(app.getPath('appData'), metadata))
 } catch {
   startupConfigurationError = true
@@ -36,10 +38,11 @@ if (!app.requestSingleInstanceLock()) {
   })
   app.whenReady().then(async () => {
     if (startupConfigurationError) throw new Error('打包数据配置不可读取')
+    await activateDataLocation(app.getPath('userData'))
     startupStage = 'workbench'
-    await initializeWorkbench()
+    const initializationRequired = await initializeWorkbench()
     startupStage = 'renderer'
-    await createWindow()
+    await createWindow(initializationRequired ? { initialization: true } : undefined)
     startupStage = 'tray'
     tray = new Tray(join(app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'resources'), 'alpaca.png'))
     const showWindow = () => {

@@ -6,6 +6,11 @@
 - 历史图标使用 Twemoji 14.0.2 的 U+1F999 Llama，作者 Twitter, Inc. and other contributors，来源 https://github.com/twitter/twemoji/blob/v14.0.2/assets/72x72/1f999.png 。历史许可文件 TWEMOJI-LICENSE-GRAPHICS 保留。
 - 字体及界面操作图标仍沿用项目现有本地资源和 Font Awesome。
 
+## Codex 配置解析
+
+- smol-toml 1.6.0，来源 https://github.com/squirrelchat/smol-toml ，BSD-3-Clause。
+- 用于校验并追加首次初始化的 Codex MCP 配置，保留原文件注释和其他服务器。许可随应用放在 `notices/smol-toml.txt`。
+
 ## 字幕卡字体
 
 - 新增 Noto Serif CJK SC Regular 与 Noto Sans CJK SC Regular，来源为 notofonts/noto-cjk，固定修订 f8d157532fbfaeda587e826d4cd5b21a49186f7c。

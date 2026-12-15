@@ -1,0 +1,56 @@
+.initialization-window { flex: 1; min-height: 0; display: flex; flex-direction: column; max-width: 1040px; width: 100%; margin: 0 auto; padding: 28px 40px 20px; }
+.initialization-heading { flex-shrink: 0; }
+.initialization-heading h1 { margin: 6px 0 8px; font-size: 26px; }
+.initialization-heading p { margin: 0; color: var(--muted); }
+.initialization-steps { list-style: none; display: flex; gap: 24px; padding: 22px 0; margin: 0; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.initialization-steps li { display: flex; align-items: center; gap: 8px; color: var(--muted); white-space: nowrap; }
+.initialization-steps li > span { display: grid; place-items: center; width: 26px; height: 26px; border: 1px solid var(--border); border-radius: 50%; font-size: 12px; }
+.initialization-steps .is-current, .initialization-steps .is-complete { color: var(--primary); }
+.initialization-steps .is-current > span { background: var(--primary); color: white; border-color: var(--primary); }
+.initialization-body { flex: 1; min-height: 0; overflow-y: auto; margin-inline: -8px; padding: 20px 8px 24px; }
+.initialization-body h2 { margin: 0 0 18px; font-size: 19px; }
+.initialization-body fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.initialization-provider-options { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 24px; }
+.initialization-provider { display: flex; align-items: flex-start; flex-direction: column; text-align: left; gap: 16px; padding: 28px; border: 1px solid var(--border); border-radius: 8px; background: white; }
+.initialization-provider > svg { color: var(--primary); font-size: 26px; }
+.initialization-provider strong { font-size: 18px; }
+.initialization-provider span { color: var(--muted); line-height: 1.7; }
+.initialization-provider.selected { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); background: #f2f9fa; }
+.initialization-form { display: flex; flex-direction: column; gap: 14px; }
+.initialization-form > label:not(.check-field), .initialization-inset > label:not(.check-field), .initialization-local-workflow > label { display: flex; flex-direction: column; gap: 8px; }
+.initialization-form h3, .initialization-form p { margin: 0; }
+.initialization-form h3 { font-size: 15px; margin-top: 8px; }
+.initialization-workflows { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 6px; }
+.initialization-workflows > label { padding: 12px 16px; border-bottom: 1px solid var(--border); }
+.initialization-workflows > label:last-child { border: 0; }
+.initialization-workflows small { display: block; color: var(--muted); font-weight: normal; margin-top: 4px; }
+.initialization-skill-options { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.initialization-inset, .initialization-local-workflow { padding: 16px; background: #f7f9fa; border: 1px solid var(--border); border-radius: 6px; display: flex; flex-direction: column; gap: 12px; }
+.initialization-storage { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.initialization-storage p { overflow-wrap: anywhere; min-width: 0; }
+.initialization-form details { padding: 12px; border: 1px solid var(--border); border-radius: 6px; line-height: 1.7; }
+.initialization-form details li { overflow-wrap: anywhere; }
+.initialization-form summary { cursor: pointer; }
+.initialization-footer { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 20px; border-top: 1px solid var(--border); padding-top: 16px; }
+.initialization-footer > div:first-child { min-width: 0; flex: 1; }
+.initialization-footer p { margin: 0; }
+.initialization-progress {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  background: rgb(245 248 249 / 74%);
+}
+.initialization-window { position: relative; }
+.initialization-progress > div {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 22px 28px;
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 28px rgb(24 52 60 / 10%);
+}
+.initialization-progress svg { font-size: 22px; color: var(--primary); }

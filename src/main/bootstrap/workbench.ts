@@ -85,8 +85,12 @@ import { LocalImageOutputStore } from '../modules/image-generation/adapters/imag
 import { AssemblyWindows } from './assembly-windows'
 import { createWindow } from './create-window'
 import { WorkbenchWindows } from './workbench-windows'
+import { InitializationService } from '../application/initialization-service'
+import { seedInitializationSample } from '../infrastructure/files/initialization-sample'
+import { installCodexMcp } from '../infrastructure/files/codex-mcp-config'
+import { dataLocation } from './data-location'
 
-export async function initializeWorkbench(): Promise<void> {
+export async function initializeWorkbench(): Promise<boolean> {
   const directory = join(app.getPath('userData'), 'database')
   mkdirSync(directory, { recursive: true })
   const database = new WorkbenchDatabase(join(directory, 'workbench.sqlite'))
@@ -357,7 +361,12 @@ export async function initializeWorkbench(): Promise<void> {
     }
   })
   const voices = new VoiceService(library)
-  const mcp = new AssetMcpServer(library, undefined, async () => (await workspace.load()).projects.map(({ id, name }) => ({ id, name })),
+  // 空数据手测使用独立端口和名称，切换目录重启后仍沿用当前测试配置。
+  const testProfile = !app.isPackaged && process.env.WORKBENCH_DATA_PROFILE?.match(/^empty-([a-f0-9]{8})-/)?.[1]
+  if (testProfile && !settings.preferences().mcpName) {
+    settings.save({ mcpName: `video_workspace_test_${testProfile}` })
+  }
+  const mcp = new AssetMcpServer(library, testProfile ? 15189 : undefined, async () => (await workspace.load()).projects.map(({ id, name }) => ({ id, name })),
     new WorkspaceDraftService(workspace, references), new SqliteMcpTokenStore(database.connection), personalLibrary, assembly, new FfmpegMediaInspector(mediaEngine), generation, imageGeneration, voices)
   const extensionDirectory = join(app.getPath('userData'), 'extensions')
   const extensions = new ExtensionService(new SqliteExtensionRepository(database.connection), new ManagedExtensionPackages(extensionDirectory),
@@ -481,19 +490,46 @@ export async function initializeWorkbench(): Promise<void> {
       if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('workbench:windows-changed')
     }
   })
+  const initialization = new InitializationService(accounts, workflows, sources, settings, workspace, skills,
+    (projectId) => seedInitializationSample(join(app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'resources'), 'initialization'), projectId, workspace, settings, library, references),
+    async (input, projectId) => {
+      const messages: string[] = []
+      if (!input.mcp) { settings.save({ mcpAutoStart: false }); if (mcp.status().enabled) mcp.stop(); return { messages: ['未开启 MCP'], mcpInstalled: false } }
+      const remembered = settings.mcpPreferences()
+      const authorization = { projectId, allProjects: false, writeEnabled: input.writeEnabled, minutes: input.minutes,
+        scriptLibraryEnabled: false, assemblyEnabled: false, imageGenerationEnabled: false, imageSubmissionEnabled: false, publicVoicesEnabled: false }
+      const active = mcp.status()
+      const same = active.enabled && active.projectId === projectId && !active.allProjects && active.writeEnabled === input.writeEnabled &&
+        remembered.minutes === input.minutes && (!input.writeEnabled || active.importDirectory === remembered.importDirectory) &&
+        (input.minutes === -1 ? active.expiresAt === null : active.expiresAt !== null)
+      if (!same) {
+        if (active.enabled) mcp.stop()
+        const state = await mcp.start(authorization, remembered.importDirectory)
+        settings.saveMcpPreferences({ ...authorization, importDirectory: state.importDirectory || remembered.importDirectory })
+      }
+      settings.save({ mcpAutoStart: true, mcpName: input.mcpName })
+      messages.push(`MCP ${input.mcpName} 已开启，仅授权默认项目，${input.writeEnabled ? '可读写' : '只读'}`)
+      let mcpInstalled = false
+      if (input.installMcp) {
+        try { messages.push(await installCodexMcp(input.mcpName, mcp.configuration(input.mcpName))); mcpInstalled = true }
+        catch (error) { messages.push(error instanceof Error ? error.message : 'MCP 自动安装未完成，请复制配置手动安装') }
+      }
+      return { messages, mcpInstalled }
+    }, dataLocation)
+  const initializationRequired = await initialization.prepare()
   registerWorkbench(workspace, previews, allowGenerationMedia, accounts, workflows, references, library, mcp, extensions, production, generation,
     (media) => samplingFiles.forDownload(media), (task) => diagnostics.read(task.id, task.provider === 'comfyui' ? {
       event: 'summary', taskId: task.taskId, historicalEventsAvailable: false,
       remoteStatus: task.remoteStatus, step: task.step, total: task.total, samplingAvailable: task.sampling !== null
     } : undefined), { library: personalLibrary, settings, pages: extensionPages, assembly, assemblyExport,
       assemblyRenderer: (ffmpeg, ffprobe) => new FfmpegAssemblyRenderer(ffmpeg, ffprobe, assemblyFontDirectory),
-      sources, runs: workflowRuns, voices, mediaEngine, migration, skills, images: imageGeneration, assemblyWindows, workbenchWindows, closePrompts })
+      initialization, sources, runs: workflowRuns, voices, mediaEngine, migration, skills, images: imageGeneration, assemblyWindows, workbenchWindows, closePrompts })
   const workflowMonitor = new WorkflowRunMonitor(workflowRuns)
   workflowMonitor.start()
   imageGeneration.restore()
   generation.restore()
   try {
-    await startRememberedMcp(settings.preferences(), settings.mcpPreferences(),
+    if (!initializationRequired || dataLocation().error) await startRememberedMcp(settings.preferences(), settings.mcpPreferences(),
       async (id) => (await workspace.load()).projects.some((project) => project.id === id),
       (input, directory) => mcp.start(input, directory))
   } catch {
@@ -511,4 +547,5 @@ export async function initializeWorkbench(): Promise<void> {
     extensions.stopAll()
     database.close()
   })
+  return initializationRequired
 }

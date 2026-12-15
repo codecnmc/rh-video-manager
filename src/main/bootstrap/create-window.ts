@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url'
 import { canUseMediaFullscreen } from './fullscreen-permission'
 import { showLocalDialog } from './local-dialog'
 
-export async function createWindow(options?: { assembly?: true; workbench?: true; onCreated: (window: BrowserWindow) => void }): Promise<BrowserWindow> {
+export async function createWindow(options?: { assembly?: true; workbench?: true; initialization?: true; onCreated?: (window: BrowserWindow) => void }): Promise<BrowserWindow> {
   const rendererUrl = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL
   const developmentUrl = rendererUrl ? new URL(rendererUrl) : undefined
   const iconDirectory = app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'resources')
@@ -20,13 +20,13 @@ export async function createWindow(options?: { assembly?: true; workbench?: true
   }
 
   const window = new BrowserWindow({
-    width: 1600,
-    height: 1000,
-    minWidth: 1100,
+    width: options?.initialization ? 1000 : 1600,
+    height: options?.initialization ? 800 : 1000,
+    minWidth: options?.initialization ? 860 : 1100,
     minHeight: 720,
     show: false,
     frame: false,
-    title: options?.assembly ? '羊驼AI影视 · 剪辑' : '羊驼AI影视',
+    title: options?.initialization ? '羊驼AI影视 · 首次初始化' : options?.assembly ? '羊驼AI影视 · 剪辑' : '羊驼AI影视',
     icon: windowIcon,
     autoHideMenuBar: true,
     webPreferences: {
@@ -37,7 +37,7 @@ export async function createWindow(options?: { assembly?: true; workbench?: true
       webSecurity: true
     }
   })
-  options?.onCreated(window)
+  options?.onCreated?.(window)
   window.setMenu(null)
   if (process.platform === 'win32') {
     // Windows Shell 不识别 ASAR 虚拟路径，任务栏重启图标必须是包外实体文件。
@@ -89,10 +89,11 @@ export async function createWindow(options?: { assembly?: true; workbench?: true
   })
   window.once('ready-to-show', () => { if (options?.assembly) window.maximize(); window.show() })
 
+  const hash = options?.initialization ? 'initialization' : options?.assembly ? 'assembly' : ''
   if (rendererUrl) {
-    await window.loadURL(options?.assembly ? `${rendererUrl.split('#')[0]}#assembly` : rendererUrl)
+    await window.loadURL(hash ? `${rendererUrl.split('#')[0]}#${hash}` : rendererUrl)
   } else {
-    await window.loadFile(join(__dirname, '../renderer/index.html'), options?.assembly ? { hash: 'assembly' } : {})
+    await window.loadFile(join(__dirname, '../renderer/index.html'), hash ? { hash } : {})
   }
 
   if (!app.isPackaged && !options) {

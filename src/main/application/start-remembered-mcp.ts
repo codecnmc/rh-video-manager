@@ -3,8 +3,9 @@ import { startAssetMcpSchema, type AssetMcpPreferences, type StartAssetMcp } fro
 
 export async function startRememberedMcp(preferences: AppPreferences, remembered: AssetMcpPreferences,
   projectExists: (id: string) => Promise<boolean>, start: (input: StartAssetMcp, directory: string) => Promise<unknown>): Promise<boolean> {
-  // 只恢复已配置目录及有效授权范围；首次空配置不自动猜测项目或扩大权限。
-  if (preferences.mcpAutoStart === false || !remembered.importDirectory) return false
+  // 新向导显式授权的只读连接不需要导入目录；写权限和历史配置仍要求已配置目录。
+  const initializedReadOnly = (preferences.initializationVersion ?? 0) >= 1 || preferences.initializationIntegrationsDone === true
+  if (preferences.mcpAutoStart === false || !remembered.importDirectory && (remembered.writeEnabled || !initializedReadOnly)) return false
   const parsed = startAssetMcpSchema.safeParse(remembered)
   if (!parsed.success) throw new Error('已保存的 MCP 授权范围无效')
   if (parsed.data.projectId && !await projectExists(parsed.data.projectId)) throw new Error('MCP 授权项目已不存在')

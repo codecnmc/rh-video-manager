@@ -6,6 +6,12 @@ import { assemblyExportProgressSchema } from '../shared/contracts/assembly-expor
 import { windowClosePromptSchema } from '../shared/contracts/window-close'
 
 const api: DesktopApi = {
+  initializationStatus: () => ipcRenderer.invoke('initialization:status'),
+  initializeSource: (input) => ipcRenderer.invoke('initialization:source', input),
+  initializeIntegrations: (input) => ipcRenderer.invoke('initialization:integrations', input),
+  chooseInitialDataDirectory: () => ipcRenderer.invoke('initialization:choose-directory'),
+  cancelInitialDataDirectory: () => ipcRenderer.invoke('initialization:cancel-directory'),
+  completeInitialization: (input) => ipcRenderer.invoke('initialization:complete', input),
   resolveGenerationTarget: (input) => ipcRenderer.invoke('generation-sources:resolve', input),
   generationSources: () => ipcRenderer.invoke('generation-sources:list'),
   saveGenerationSources: (input) => ipcRenderer.invoke('generation-sources:save', input),

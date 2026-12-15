@@ -1,0 +1,223 @@
+{
+  "2120362280813682689": [
+    {
+      "key": "input-7e1f66dedb37115b2f3abb1d382ffb0b",
+      "label": "② 参考音频文字（一字不差） · value",
+      "visibility": "common",
+      "control": "multiline",
+      "defaultValue": "为什么要约我到这个地方啊？这四面都是山，山山水水能这么偏僻，我高跟鞋都要陷进去了。"
+    },
+    {
+      "key": "input-4e05edefa1b4e403568e83bda57cf5e0",
+      "label": "③ 台词 · value",
+      "visibility": "common",
+      "control": "multiline",
+      "defaultValue": "这句话我从来没有录过，是工作流用参考音频克隆出来的。"
+    },
+    {
+      "key": "input-33d62af616485f44cf112a1ab90c02b7",
+      "label": "参考音频",
+      "visibility": "common",
+      "control": "native",
+      "defaultValue": ""
+    },
+    {
+      "key": "input-1432023989c8582862ac4d7c4fb1398b",
+      "label": "加载模型 · lora_name",
+      "visibility": "fixed",
+      "control": "singleline",
+      "defaultValue": "None"
+    },
+    {
+      "key": "input-fc90ae7d1d8b2f250e36b8c2f0629ed7",
+      "label": "加载模型 · model_name",
+      "visibility": "fixed",
+      "control": "singleline",
+      "defaultValue": "VoxCPM2"
+    },
+    {
+      "key": "input-82fea70df5e8e97d2141466341e80adb",
+      "label": "加载模型 · optimize",
+      "visibility": "advanced",
+      "control": "native",
+      "defaultValue": false
+    },
+    {
+      "key": "input-6f065f9caad8f6accd681b19e3bc871b",
+      "label": "生成（一般不用改） · seed",
+      "visibility": "fixed",
+      "control": "native",
+      "defaultValue": 526224009160101
+    },
+    {
+      "key": "input-121eee2d6f40e9822f8f125efed511a4",
+      "label": "生成（一般不用改） · control_instruction",
+      "visibility": "fixed",
+      "control": "singleline",
+      "defaultValue": ""
+    },
+    {
+      "key": "input-d530770eb24ad0d7280c5c2cee66f496",
+      "label": "极致克隆",
+      "visibility": "common",
+      "control": "native",
+      "defaultValue": true
+    },
+    {
+      "key": "input-4b0903af7362c8262cc4357c7f29e1a6",
+      "label": "生成（一般不用改） · cfg_value",
+      "visibility": "fixed",
+      "control": "native",
+      "defaultValue": 2
+    },
+    {
+      "key": "input-f53ea7ba2d64c65af23b32740bfae856",
+      "label": "生成（一般不用改） · max_len",
+      "visibility": "fixed",
+      "control": "native",
+      "defaultValue": 4096
+    },
+    {
+      "key": "input-4ed88e9de86198cbc0350e0ca830115e",
+      "label": "生成（一般不用改） · normalize_text",
+      "visibility": "fixed",
+      "control": "native",
+      "defaultValue": false
+    },
+    {
+      "key": "input-f17c4f9b1e40ece1fd7e2444652f368b",
+      "label": "生成（一般不用改） · retry_badcase",
+      "visibility": "fixed",
+      "control": "native",
+      "defaultValue": true
+    },
+    {
+      "key": "input-5ce131cf9c06a9d8f7f0fe5f0b4cba75",
+      "label": "生成（一般不用改） · inference_steps",
+      "visibility": "fixed",
+      "control": "native",
+      "defaultValue": 10
+    },
+    {
+      "key": "input-38814955a63dd84cf8fd65a89e0adc71",
+      "label": "生成（一般不用改） · denoise_reference",
+      "visibility": "fixed",
+      "control": "native",
+      "defaultValue": false
+    },
+    {
+      "key": "input-21aed986c60d7e22e7ee31a700eae1b3",
+      "label": "保存 MP3 · filename_prefix",
+      "visibility": "fixed",
+      "control": "singleline",
+      "defaultValue": "audio/VoxCPM2_clone"
+    },
+    {
+      "key": "input-1ed48bdb369b0911e15dfe10080013c0",
+      "label": "保存 MP3 · quality",
+      "visibility": "common",
+      "control": "singleline",
+      "defaultValue": "V0"
+    }
+  ],
+  "2120361636077850626": [
+    {
+      "key": "input-2b27abbc810234fbddcb5ab30bdf5e16",
+      "label": "输入台词",
+      "visibility": "common",
+      "control": "multiline",
+      "defaultValue": "干，表弟，我和你说，我最近遇到一个超扯的事情"
+    },
+    {
+      "key": "input-f9d146680ba871052a6b2d8ee4c2edb9",
+      "label": "🎨 Qwen3-TTS VoiceDesign · seed",
+      "visibility": "advanced",
+      "control": "native",
+      "defaultValue": 385814937535206
+    },
+    {
+      "key": "input-c8bec080d6da1a9f16b36e8f7354b569",
+      "label": "声音设计：输入音色、情绪、语速等描述",
+      "visibility": "common",
+      "control": "multiline",
+      "defaultValue": "25 岁男生，台北市井台湾国语，短剧口播男主，痞帅松弛，中低音，声带轻微松垮磨砂感，没有厚重烟嗓；发音是自然台普，平翘舌轻微混淆，“和、的、是” 轻读弱化；说话风格是漫不经心的吐槽感，没有播音规整感，不是凶狠霸总；底色冷静淡然，带淡淡的无所谓感；禁止偶像剧甜软尾音、禁止刻意拖长卖萌；自然口语，真人闲聊质感，不要朗读腔。"
+    },
+    {
+      "key": "input-773bb1b287daa87cf15a501152291a23",
+      "label": "🎨 Qwen3-TTS VoiceDesign · precision",
+      "visibility": "advanced",
+      "control": "singleline",
+      "defaultValue": "bf16"
+    },
+    {
+      "key": "input-81b8c215d3d44c2105fbc30c44f7ba63",
+      "label": "🎨 Qwen3-TTS VoiceDesign · language",
+      "visibility": "advanced",
+      "control": "singleline",
+      "defaultValue": "Auto"
+    },
+    {
+      "key": "input-51e11c3ceb0796d0762f5af41c04dba6",
+      "label": "🎨 Qwen3-TTS VoiceDesign · top_p",
+      "visibility": "advanced",
+      "control": "native",
+      "defaultValue": 0.8
+    },
+    {
+      "key": "input-ba92c2b8c3bf5c96e1eeb3da18f600f6",
+      "label": "🎨 Qwen3-TTS VoiceDesign · unload_model_after_generate",
+      "visibility": "advanced",
+      "control": "native",
+      "defaultValue": false
+    },
+    {
+      "key": "input-cb93d0523693257347721237c81282d7",
+      "label": "🎨 Qwen3-TTS VoiceDesign · top_k",
+      "visibility": "advanced",
+      "control": "native",
+      "defaultValue": 20
+    },
+    {
+      "key": "input-c9ea98ad3cf6f1eb28f3281a2bbe26d1",
+      "label": "🎨 Qwen3-TTS VoiceDesign · temperature",
+      "visibility": "advanced",
+      "control": "native",
+      "defaultValue": 1
+    },
+    {
+      "key": "input-c9ffffaed6acaec12d35e3c5cd236dce",
+      "label": "🎨 Qwen3-TTS VoiceDesign · attention",
+      "visibility": "advanced",
+      "control": "singleline",
+      "defaultValue": "auto"
+    },
+    {
+      "key": "input-8a65159382524b76e0664f8b199610d8",
+      "label": "🎨 Qwen3-TTS VoiceDesign · device",
+      "visibility": "advanced",
+      "control": "singleline",
+      "defaultValue": "auto"
+    },
+    {
+      "key": "input-de246ad2ec15349360e80c51c9b6d8e8",
+      "label": "🎨 Qwen3-TTS VoiceDesign · model_choice",
+      "visibility": "advanced",
+      "control": "singleline",
+      "defaultValue": "1.7B"
+    },
+    {
+      "key": "input-7b506b58e8945cc7109ee599a4ac67a1",
+      "label": "🎨 Qwen3-TTS VoiceDesign · repetition_penalty",
+      "visibility": "advanced",
+      "control": "native",
+      "defaultValue": 1.05
+    },
+    {
+      "key": "input-fe18069b125f20d4e482af31fdfaa6ab",
+      "label": "Save Audio (FLAC) (DEPRECATED) · filename_prefix",
+      "visibility": "advanced",
+      "control": "singleline",
+      "defaultValue": "audio/ComfyUI"
+    }
+  ]
+}

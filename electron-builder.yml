@@ -17,6 +17,10 @@ asarUnpack:
   - out/main/**
 beforePack: scripts/media-engine/before-pack.cjs
 extraResources:
+  - from: resources/initialization
+    to: initialization
+    filter:
+      - '**/*'
   - from: LICENSE
     to: LICENSE
   - from: resources/notices
