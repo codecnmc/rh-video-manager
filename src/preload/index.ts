@@ -64,6 +64,7 @@ const api: DesktopApi = {
   reviewImageNode: (input) => ipcRenderer.invoke('images:review', input),
   exportWorkspaceMigration: (password) => ipcRenderer.invoke('migration:export', { password }),
   importWorkspaceMigration: (password) => ipcRenderer.invoke('migration:import', { password }),
+  installedBuiltinSkills: () => ipcRenderer.invoke('skills:installed'),
   installBuiltinSkill: (id) => ipcRenderer.invoke('skills:install', id),
   exportBuiltinSkill: (id) => ipcRenderer.invoke('skills:export', id),
   confirmGenerationCancellation: (id, expectedTaskId, confirmed) => ipcRenderer.invoke('generation:confirm-cancellation', { id, expectedTaskId, confirmed }),

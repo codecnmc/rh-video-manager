@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { faDownload, faFileImport, faWandMagicSparkles } from '@fortawesome/free-solid-svg-icons'
@@ -15,6 +16,8 @@ const skills: { id: BuiltinSkillId; title: string; scope: string }[] = [
 ]
 
 export function SkillsPanel({ onNotice }: { onNotice: (message: string) => void }) {
+  const installed = useQuery({ queryKey: ['installed-skills'],
+    queryFn: async () => unwrap(await desktop().installedBuiltinSkills()), retry: false })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   async function act(install: boolean, id: BuiltinSkillId) {
@@ -22,8 +25,11 @@ export function SkillsPanel({ onNotice }: { onNotice: (message: string) => void 
     setBusy(true); setError('')
     try {
       if (install) {
-        const path = unwrap(await desktop().installBuiltinSkill(id))
-        if (path) onNotice(`技能已安装：${path}，请在 Codex 中重新打开聊天以加载`)
+        const message = unwrap(await desktop().installBuiltinSkill(id))
+        if (message) {
+          onNotice(message)
+          await installed.refetch()
+        }
       } else if (unwrap(await desktop().exportBuiltinSkill(id))) onNotice(`技能已导出：${id}`)
     } catch (failure) { setError(failure instanceof Error ? failure.message : '技能操作失败') }
     finally { setBusy(false) }
@@ -35,7 +41,7 @@ export function SkillsPanel({ onNotice }: { onNotice: (message: string) => void 
       <p className="skill-card-id"><span className="sr-only">技能标识：</span>{skill.id}</p>
       <p className="skill-card-scope"><span className="sr-only">范围：</span>{skill.scope}</p>
       {skill.id === 'jianying-draft-editor' && <p className="skill-card-dependency">运行依赖：Python 与 pyJianYingDraft 需另行配置，未打包</p>}
-      <div className="skill-card-actions"><Button disabled={busy} onClick={() => void act(true, skill.id)}><FontAwesomeIcon icon={faFileImport} />导入 Codex</Button>
+      <div className="skill-card-actions"><Button disabled={busy || installed.isPending || installed.data?.includes(skill.id)} onClick={() => void act(true, skill.id)}><FontAwesomeIcon icon={faFileImport} />{installed.isPending ? '检测中…' : installed.data?.includes(skill.id) ? '已安装' : '导入 Codex'}</Button>
         <Button variant="outline" disabled={busy} onClick={() => void act(false, skill.id)}><FontAwesomeIcon icon={faDownload} />导出技能目录</Button></div>
     </article>)}</div></section>
 }

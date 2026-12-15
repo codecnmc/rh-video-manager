@@ -68,6 +68,7 @@ export interface DesktopApi {
   reviewImageNode(input: ReviewImageNode): Promise<Result<ImageNode>>
   exportWorkspaceMigration(password: string): Promise<Result<boolean>>
   importWorkspaceMigration(password: string): Promise<Result<boolean>>
+  installedBuiltinSkills(): Promise<Result<import('./skills').BuiltinSkillId[]>>
   installBuiltinSkill(id?: import('./skills').BuiltinSkillId): Promise<Result<string | null>>
   exportBuiltinSkill(id?: import('./skills').BuiltinSkillId): Promise<Result<boolean>>
   confirmGenerationCancellation(id: string, expectedTaskId: string, confirmed: true): Promise<Result<PreviewSnapshot>>

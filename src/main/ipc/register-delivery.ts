@@ -6,12 +6,13 @@ import { migrationPasswordSchema } from '../../shared/contracts/migration'
 import { builtinSkillIdSchema } from '../../shared/contracts/skills'
 
 export function registerDelivery(handle: DesktopHandle, migration: MigrationService, skills: BuiltinSkillService): void {
+  handle('skills:installed', async () => skills.installed())
   handle('skills:install', async (input, window) => {
     const id = builtinSkillIdSchema.parse(input === undefined ? 'workbench-storyboard' : input)
     const answer = await dialog.showMessageBox(window, { type: 'question', title: '导入 Codex 技能',
       message: `安装内置技能 ${id}？`, detail: `安装到 ${skills.installDirectory()}\n不包含 Key、Python 环境或项目素材，不覆盖已有同名技能。`,
       buttons: ['取消', '安装'], defaultId: 0, cancelId: 0 })
-    return answer.response === 1 ? skills.install(id) : null
+    return answer.response === 1 ? skills.installIfMissing(id) : null
   })
   handle('skills:export', async (input, window) => {
     const id = builtinSkillIdSchema.parse(input === undefined ? 'workbench-storyboard' : input)
