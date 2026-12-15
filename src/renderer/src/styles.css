@@ -961,3 +961,34 @@ td small { display: block; color: #b18b4d; font-size: 14px; }
   .project-heading .button { width: 26px; height: 28px; }
   .shot-items > .entity-row { flex: 0 0 225px; }
 }
+
+.analytics-page { width: 100%; max-width: 1600px; margin-inline: auto; padding-bottom: 32px; }
+.analytics-page .management-toolbar h2 { font-size: 21px; }
+.analytics-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); align-items: end; gap: 16px; margin-bottom: 22px; }
+.analytics-filters label { display: grid; gap: 6px; min-width: 0; font-size: 13px; }
+.analytics-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(158px, 1fr)); gap: 14px; margin: 0 0 20px; }
+.analytics-summary > div, .analytics-card { min-width: 0; padding: 16px 20px; border: 1px solid var(--border); border-radius: 8px; background: white; }
+.analytics-summary dt { color: var(--muted); font-size: 13px; }
+.analytics-summary dd { margin: 4px 0 0; font-size: 24px; font-weight: 650; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.analytics-section { margin-top: 26px; }
+.analytics-page h3 { margin: 0 0 12px; font-size: 15px; font-weight: 650; }
+.analytics-section-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; }
+.analytics-charts { display: grid; grid-template-columns: minmax(0, 2fr) minmax(240px, 1fr); gap: 16px; margin-top: 16px; }
+.analytics-charts-even { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.analytics-chart { width: 100%; height: 265px; }
+.analytics-status .analytics-chart { height: 170px; }
+.analytics-chart-empty { display: grid; place-items: center; min-height: 210px; text-align: center; }
+.analytics-legend { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.analytics-legend li { display: grid; grid-template-columns: 9px minmax(0, 1fr) auto; align-items: center; gap: 8px; font-size: 13px; }
+.analytics-legend li > span:first-child { width: 8px; height: 8px; border-radius: 50%; }
+.analytics-legend li > span:nth-child(2) { overflow-wrap: anywhere; }
+.analytics-storage-list { max-height: 140px; overflow: auto; }
+.analytics-page details > summary { cursor: pointer; font-weight: 600; }
+.analytics-page details > .management-table-scroll { margin-top: 12px; }
+.analytics-table { width: 100%; min-width: 820px; table-layout: auto; }
+.analytics-table th, .analytics-table td { padding: 11px 14px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.analytics-table th { background: #f5f7f8; color: var(--muted); }
+.analytics-table th:not(:first-child), .analytics-table td:not(:first-child) { text-align: right; }
+@media (max-width: 1050px) {
+  .analytics-charts { grid-template-columns: minmax(0, 1fr); }
+}
