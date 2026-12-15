@@ -39,6 +39,8 @@ const metadata = JSON.parse(extractFile(join(unpacked, 'resources/app.asar'), 'p
 if (metadata.workbenchDataProfile !== profile) throw new Error('Packaged data profile mismatch')
 for (const file of ['羊驼AI影视.exe', 'resources/app.asar.unpacked/out/main/extension-host.js',
   'resources/alpaca.ico', 'resources/alpaca.png',
+  'resources/initialization/sample-draft.json', 'resources/initialization/sample-references.json',
+  'resources/initialization/sample-reference-1.png', 'resources/initialization/sample-reference-2.png',
   'resources/media-engine/win32-x64/ffmpeg.exe', 'resources/media-engine/win32-x64/ffprobe.exe',
   'resources/LICENSE', 'resources/notices/media-engine.md',
   'resources/media-engine/win32-x64/FFMPEG-LICENSE.txt', 'resources/media-engine/win32-x64/manifest.json',
@@ -48,7 +50,7 @@ for (const file of ['羊驼AI影视.exe', 'resources/app.asar.unpacked/out/main/
   if (!(await stat(join(unpacked, file))).isFile()) throw new Error(`Missing packaged resource: ${file}`)
 }
 const note = mode === 'release'
-  ? 'Windows x64 正式发行配置：不包含用户数据、API Key、插件或模型。数据使用固定目录 %APPDATA%\\AI 视频工作台，升级沿用同一 Windows 用户的数据。首次启动为空工作台，已有数据不会因解压新版而自动清空。请先保存并备份，再退出旧版，将完整发行包解压到新目录，不同时启动共享数据目录的新旧版。跨电脑请使用加密迁移，不直接复制加密账号数据库。'
+  ? 'Windows x64 正式发行配置：不包含用户数据、API Key、插件或模型。数据默认使用目录 %APPDATA%\\AI 视频工作台，升级沿用同一 Windows 用户的数据。首次使用请按「新手初始化帮助」配置生成服务和数据目录，完成后可在默认项目中试用示例草稿。已有数据不会因解压新版而自动清空。请先保存并备份，再退出旧版，将完整发行包解压到新目录，不同时启动共享数据目录的新旧版。跨电脑请使用加密迁移，不直接复制加密账号数据库。'
   : mode === 'current'
   ? '本机现有数据调试版：直接使用 %APPDATA%\\AI 视频工作台。保留现有项目、素材位置、账号加密 Key 和 MCP 配置。不会把数据或 Key 复制进 ZIP；仅适用于当前 Windows 用户和电脑。修改会写入原数据。请先关闭开发版，再运行本包，避免单实例冲突和 MCP 5189 端口冲突。MCP 授权仍由软件设置控制，不会扩大授权。'
   : `空白配置版：使用独立数据目录 %APPDATA%\\AI 视频工作台 profiles\\empty-${id}。不读取现有项目、账号或 MCP 配置。每次重新打包生成新的空白配置；同一包再次运行保留本包使用记录。MCP 首次需手动配置授权，固定 5189 端口不能与现有数据版同时使用。`
