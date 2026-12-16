@@ -18,7 +18,7 @@ const rendererSecurityPolicy: Plugin = {
       `script-src 'self'${development ? " 'unsafe-inline'" : ''}`,
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob: workbench-asset:",
-      "media-src 'self' data: blob: workbench-asset: https://rh-images.xiaoyaoyou.com https://rh-images-1252422369.cos.ap-beijing.myqcloud.com https://rh-comfyui01.tos-cn-beijing.volces.com",
+      "media-src 'self' data: blob: workbench-asset: https://rh-images.xiaoyaoyou.com https://rh-images-tos.xiaoyaoyou.com https://rh-images-1252422369.cos.ap-beijing.myqcloud.com https://rh-comfyui01.tos-cn-beijing.volces.com",
       "font-src 'self' workbench-asset://fonts",
       "worker-src 'self' blob:",
       // 本地媒体统一交给受控协议校验；允许 Blob 解码，不扩大到任意网络或磁盘。

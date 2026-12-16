@@ -62,6 +62,20 @@ function PreviewSlot({ preview, kind, onNotice }: Pick<PreviewPanelProps, 'previ
   const media = useMemo(() => remoteMedia && localAssetId ? { ...remoteMedia, source: `workbench-asset://library/${localAssetId}` }
     : preview?.provider === 'comfyui' && remoteMedia && /^https?:/.test(remoteMedia.source) ? null : remoteMedia, [remoteMedia, localAssetId, preview?.provider])
   const [downloading, setDownloading] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
+  const canRefresh = kind === 'final' && preview?.provider !== 'comfyui' && preview?.remoteStatus === 'success' && Boolean(preview.taskId)
+  const extracting = refreshing || preview?.connection === 'connecting'
+  async function refreshFinal() {
+    if (!preview || !canRefresh || extracting) return
+    setRefreshing(true)
+    try {
+      // 沿用原任务的输出角色快照，成片媒体事件会触发已有的本地归档流程。
+      unwrap(await desktop().refreshGenerationResults(preview.id, false))
+      onNotice('正在从原任务提取下载链接')
+    } catch (error) {
+      onNotice(error instanceof Error ? error.message : '提取成片链接失败')
+    } finally { setRefreshing(false) }
+  }
   const [duration, setDuration] = useState<{ source: string; seconds: number } | null>(null)
   const seconds = media && duration?.source === media.source ? duration.seconds : null
   const noSamplingAtEnd = kind === 'sampling' && !media && preview && ['success', 'failed', 'cancelled'].includes(preview.remoteStatus)
@@ -78,7 +92,7 @@ function PreviewSlot({ preview, kind, onNotice }: Pick<PreviewPanelProps, 'previ
       <span className={media ? 'text-success' : 'muted'}>{localAssetId ? '已存入素材库 · 本地播放' : archive?.status === 'downloading' ? '正在存入素材库' : media ? '可播放' : noSamplingAtEnd ? '任务已结束' : '等待中'}</span></div>
     <div className="main-media">
       {media ? <MediaView media={media} kind={kind} onDuration={(value) => setDuration({ source: media.source, seconds: value })} /> : <div className="media-empty"><FontAwesomeIcon icon={kind === 'sampling' ? faTowerBroadcast : faClapperboard} />
-        <strong>{preview ? capabilityLabel(preview, kind) : '尚无生成结果'}</strong></div>}
+        <strong>{canRefresh ? extracting ? '正在提取下载链接' : '任务已完成，暂未取得成片链接' : preview ? capabilityLabel(preview, kind) : '尚无生成结果'}</strong></div>}
     </div>
     <div className="media-footer"><span className="muted">{media ? new Date(media.receivedAt).toLocaleTimeString('zh-CN') : '无可播放媒体'}
       {seconds !== null && ` · ${kind === 'sampling' ? '采样片段' : '实际'} ${seconds.toFixed(1)}秒`}
@@ -86,18 +100,22 @@ function PreviewSlot({ preview, kind, onNotice }: Pick<PreviewPanelProps, 'previ
       {kind === 'final' && hasConsumption && preview && <span className="preview-record-consumption"> · 本次 {recordConsumptionLabel(preview)}</span>}
       {kind === 'sampling' && preview?.samplingTotal ? ` · ${preview.samplingStep} / ${preview.samplingTotal}步` : ''}</span>
       <div className="button-row">
+        {canRefresh && <Button variant="ghost" size="small" disabled={extracting || downloading || archive?.status === 'downloading'}
+          title="重新查询原任务，取得新成片后自动存入素材库" onClick={() => void refreshFinal()}>
+          <FontAwesomeIcon icon={faRotateRight} spin={extracting} />{remoteMedia ? '刷新下载链接' : '提取下载链接'}
+        </Button>}
         {localAssetId && <Button variant="ghost" size="icon" title="在资源管理器中显示成片" aria-label="在资源管理器中显示成片" onClick={() => {
           void desktop().revealAsset(localAssetId).then(unwrap).catch((error: unknown) => onNotice(error instanceof Error ? error.message : '无法定位本地成片'))
         }}><FontAwesomeIcon icon={faFolderOpen} /></Button>}
-        <Button variant="ghost" size="icon" title={`复制${labels[kind]} URL`} aria-label={`复制${labels[kind]} URL`} disabled={!remoteMedia || !remoteMedia.source.startsWith('https:')}
+        <Button variant="ghost" size="icon" title={`复制${labels[kind]} URL`} aria-label={`复制${labels[kind]} URL`} disabled={!remoteMedia || !remoteMedia.source.startsWith('https:') || (canRefresh && extracting)}
           onClick={() => { if (preview) void desktop().copyPreviewUrl(preview.id, kind).then((result) => { unwrap(result); onNotice('媒体 URL 已复制') }).catch(() => onNotice('复制失败')) }}><FontAwesomeIcon icon={faLink} /></Button>
-        <Button variant="ghost" size="icon" title={`下载${labels[kind]}`} aria-label={`下载${labels[kind]}`} disabled={!media || downloading} onClick={() => void download()}>
+        <Button variant="ghost" size="icon" title={`下载${labels[kind]}`} aria-label={`下载${labels[kind]}`} disabled={!media || downloading || (canRefresh && extracting)} onClick={() => void download()}>
           <FontAwesomeIcon icon={downloading ? faCircleNotch : faDownload} spin={downloading} /></Button>
       </div>
     </div>
-    {archive?.status === 'failed' && <div className="inline-warning">{archive.error}<Button variant="ghost" size="icon" title="重试保存成片到素材库" aria-label="重试保存成片到素材库" onClick={() => {
+    {archive?.status === 'failed' && <div className="inline-warning">{archive.error}<Button variant="ghost" size="small" disabled={canRefresh && extracting} title="重试保存成片到素材库" onClick={() => {
       if (preview) void desktop().retryFinalArchive(preview.id).then((result) => unwrap(result)).catch(() => onNotice('归档重试未启动，请刷新后再试'))
-    }}><FontAwesomeIcon icon={faRotateRight} /></Button></div>}
+    }}><FontAwesomeIcon icon={faRotateRight} />重新下载到素材库</Button></div>}
     {kind === 'final' && preview?.continuityReference && <div className={`preview-continuity-status ${preview.continuityReference.status === 'failed' ? 'inline-warning' : 'muted'}`}>
       {preview.continuityReference.status === 'ready' ? '尾段视频与最后帧已存入连续镜头参考' : preview.continuityReference.status === 'processing' ? '正在准备尾段视频与最后帧' : preview.continuityReference.error}
       {preview.continuityReference.status === 'failed' && <Button variant="ghost" size="icon" title="配置引擎或重试衔接素材" aria-label="配置引擎或重试衔接素材" onClick={() => {

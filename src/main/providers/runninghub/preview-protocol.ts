@@ -15,6 +15,7 @@ export function allowedMediaUrl(value: string): boolean {
     const url = new URL(value)
     return url.protocol === 'https:' && !url.username && !url.password && (!url.port || url.port === '443') && (
       url.hostname === 'rh-images.xiaoyaoyou.com' ||
+      url.hostname === 'rh-images-tos.xiaoyaoyou.com' ||
       url.hostname === 'rh-comfyui01.tos-cn-beijing.volces.com' ||
       url.hostname === 'rh-images-1252422369.cos.ap-beijing.myqcloud.com'
     )
