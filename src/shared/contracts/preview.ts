@@ -67,6 +67,7 @@ export interface PreviewSnapshot {
   resultVideos?: PreviewMedia[]
   finalArchive?: { status: 'downloading' | 'ready' | 'failed'; source: string; attempts: number; assetId?: string; error?: string }
   continuityReference?: z.infer<typeof continuityReferenceSchema>
+  localQueue?: { order: number; paused: boolean }
   stage: string
   step: number
   total: number
@@ -88,6 +89,7 @@ export const previewSnapshotSchema = z.object({
   capabilities: z.object({ status: z.enum(['checking', 'ready', 'failed']), sampling: z.boolean().nullable(),
     draft: z.boolean().nullable(), final: z.boolean().nullable(), combat: z.boolean().optional(), unclassifiedOutputs: z.number().int().nonnegative() }),
   connection: z.enum(['connecting', 'connected', 'reconnecting', 'disconnected', 'completed']),
+  localQueue: z.object({ order: z.number().int(), paused: z.boolean() }).optional(),
   remoteStatus: z.enum(['unknown', 'queued', 'running', 'success', 'failed', 'cancelled']), stage: z.string().max(1000),
   submittedAt: z.string().datetime().optional(), runningObservedAt: z.string().datetime().optional(),
   completedAt: z.string().datetime().optional(), executionSeconds: z.number().finite().nonnegative().optional(),

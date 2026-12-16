@@ -30,6 +30,7 @@ export function useGeneration(projectId: string, draftId: string, onNotice: (mes
       const tasks = unwrap(await desktop().listPreviews())
       const unfinished = tasks.filter((task) => task.projectId === projectId && task.draftId === draftId &&
         !['success', 'failed', 'cancelled'].includes(task.remoteStatus) && !task.localReservationReleasedAt && task.id !== request.current?.id)
+      if (unfinished.some((task) => task.localQueue)) throw new Error('此草稿已在本地排队，可在任务队列中管理')
       if (unfinished.some((task) => !task.taskId)) throw new Error('该草稿仍有准备中或提交受理不明的任务，需先核对原任务，不能重复付费提交')
       const replacementNotice = unfinished.length
         ? `该草稿有 ${unfinished.length} 笔旧任务尚未确认结束，是否仍要重新生成？\n${unfinished.map((task) => `远端任务 ${task.taskId}：${task.cancelState === 'requested' ? '已请求取消，终态待核对' : '未确认结束'}`).join('\n')}\n本次会创建新任务并切换当前预览，保留旧任务和采样，不会再次取消旧任务或把它标记为已取消。若旧任务仍在运行，可能重复计费；不保证退款。\n\n`
@@ -37,7 +38,7 @@ export function useGeneration(projectId: string, draftId: string, onNotice: (mes
       const route = unwrap(await desktop().resolveGenerationTarget({ resolution: draft.resolution, ...(draft.generationTarget ? { target: draft.generationTarget } : {}) }))
       const local = route.target.kind === 'comfyui'
       const details = `${draft.duration} 秒 · ${draft.aspectRatio} · ${draft.resolution}`
-      const rhNotice = '参考素材将上传到 RunningHub，运行会消耗所选账号额度，具体费用以平台结算为准。'
+      const rhNotice = '参考素材将上传到 RunningHub，运行会消耗所选账号额度，具体费用以平台结算为准。并发满时按本次内容在本地排队，有空位后自动上传并付费提交。可在任务队列暂停或取消。'
       let target = route.target
       if (route.comfyBusy === true) {
         const choice = await confirmChoice(`${replacementNotice}${route.name} 正在运行任务。\n${details}\n本次可以加入 ComfyUI 队列，也可以提交到 RunningHub。选择 RunningHub 时会自动匹配启用账号及其默认工作流。\n${rhNotice}`, {
@@ -58,10 +59,10 @@ export function useGeneration(projectId: string, draftId: string, onNotice: (mes
       if (!request.current || !tasks.some((task) => task.id === request.current?.id)) request.current = { id: request.current?.id ?? crypto.randomUUID(),
         ...(unfinished.length ? { replacement: { taskIds: unfinished.map((task) => task.id), confirmed: true } } : {}) }
       const task = unwrap(await desktop().scheduleGeneration({ requestId: request.current.id, projectId, draftId,
-        expectedRevision: workspace.revision, target, routingRevision: route.revision, confirmed: true, replacement: request.current.replacement }))
+        expectedRevision: workspace.revision, target, ...(target.kind === 'rh' ? { queueWhenBusy: true as const } : {}), routingRevision: route.revision, confirmed: true, replacement: request.current.replacement }))
       client.setQueryData<PreviewSnapshot[]>(['previews'], (previous = []) => [task, ...previous.filter((item) => item.id !== task.id)])
       onSubmitted(task.id)
-      if (task.taskId || task.remoteStatus === 'failed') request.current = null
+      if (task.localQueue || task.taskId || task.remoteStatus === 'failed') request.current = null
       onNotice(task.notice || task.stage)
     } catch (error) {
       onNotice(error instanceof Error ? error.message : '提交结果未确认，请查看任务队列，不要重复生成')

@@ -1,7 +1,7 @@
 import type { StartWorkflowRun, WorkflowRun } from './workflow-runs'
 import type { CreateVoice, PublicVoice } from './voices'
 import type { PreviewEvent, PreviewKind, PreviewSnapshot, PreviewNotificationTarget } from './preview'
-import type { ScheduleGeneration, SubmitGeneration } from './generation'
+import type { QueueCommand, ScheduleGeneration, SubmitGeneration } from './generation'
 import type { ConsumptionFilter, ConsumptionLedger } from './consumption'
 import type { CopyVideoDraft, DeleteWorkspaceEntity, SaveWorkspace, Workspace } from './workspace'
 import type { AccountPool, SaveAccount } from './accounts'
@@ -104,6 +104,7 @@ export interface DesktopApi {
   restartForMediaStorage(): Promise<Result<void>>
   copyVideoDraft(input: CopyVideoDraft): Promise<Result<{ workspace: Workspace; draftId: string }>>
   submitGeneration(input: SubmitGeneration): Promise<Result<PreviewSnapshot>>
+  controlGenerationQueue(input: QueueCommand): Promise<Result<void>>
   scheduleGeneration(input: ScheduleGeneration): Promise<Result<PreviewSnapshot>>
   refreshGenerationResults(id: string, workflowUnchangedConfirmed: boolean): Promise<Result<PreviewSnapshot>>
   consumptionLedger(filter: ConsumptionFilter): Promise<Result<ConsumptionLedger>>

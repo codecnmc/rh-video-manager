@@ -21,7 +21,7 @@ export function registerWindowClose(handle: DesktopHandle, prompts: WindowCloseP
       ? { title: '修改尚未保存', message: '当前内容尚未保存。放弃修改后将关闭此窗口，未保存的内容无法恢复。', cancelLabel: '返回编辑', confirmLabel: '放弃修改并关闭' }
       : kind === 'startup-error'
         ? startupFailureDialog('未能连接本地界面服务。\n\n请重新运行 pnpm dev，再打开工作台。此错误不代表素材目录迁移失败。', true)
-        : { title: '仍有生成任务未结束', message: '仍有排队、生成、下载或状态待核对的任务，确定退出软件？\n\n退出会中断本地上传、下载和任务监听。关闭软件不等于取消远端任务，可能已计费；重启后需核对状态，不会自动重新提交生成。', cancelLabel: '继续等待', confirmLabel: '仍然退出' }
+        : { title: '仍有生成任务未结束', message: '仍有排队、生成、下载或状态待核对的任务，确定退出软件？\n\n退出会暂停本地等待项，并请求取消所有已提交且未结束的 RunningHub 视频任务。取消可能失败或已计费，重启后请核对异常项。其他来源的远端任务不受影响。', cancelLabel: '继续等待', confirmLabel: '仍然退出' }
     return showLocalDialog({ parent: window, ...options })
   })
   handle('window:close-prompt-current', async (_input, window) => prompts.connect(window.id))

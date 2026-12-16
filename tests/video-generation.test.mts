@@ -208,7 +208,7 @@ test('所有非成功任务拒绝补查，不查询账号凭据或远端费用',
   assert.equal(app.creates, 1)
 })
 
-test('待确认历史不影响退出，但仍保留占位和未结束判断', async () => {
+test('有远端 ID 的 RH 视频退出时请求取消，已受理的无需重复请求', async () => {
   const app = setup()
   const initial = await app.service.submit(app.input)
   const record = app.records.get(initial.id)!
@@ -217,17 +217,17 @@ test('待确认历史不影响退出，但仍保留占位和未结束判断', as
     record.preview.connection = 'connected'
     record.preview.cancelState = 'none'
     app.records.set(record.id, structuredClone(record))
-    assert.equal(app.service.hasCloseActivity(), status !== 'unknown')
+    assert.equal(app.service.hasCloseActivity(), true)
     assert.equal(app.service.hasPending(), true)
     assert.equal(app.service.hasStorageActivity(), true)
     record.preview.connection = 'disconnected'
     app.records.set(record.id, structuredClone(record))
-    assert.equal(app.service.hasCloseActivity(), false)
+    assert.equal(app.service.hasCloseActivity(), true)
     record.preview.connection = 'connected'
     for (const cancelState of ['requested', 'uncertain'] as const) {
       record.preview.cancelState = cancelState
       app.records.set(record.id, structuredClone(record))
-      assert.equal(app.service.hasCloseActivity(), false)
+      assert.equal(app.service.hasCloseActivity(), cancelState !== 'requested')
     }
   }
 })
@@ -689,4 +689,43 @@ test('采样媒体写受管文件，SQLite 保留索引与步数，重读后可�
     assert.throws(() => files.resolve('workbench-asset://sampling/../../private.mp4?v=1'))
     assert.throws(() => files.resolve(`workbench-asset://sampling/${app.input.requestId}.mp4?v=1&path=private`))
   } finally { database.close(); rmSync(directory, { recursive: true, force: true }) }
+})
+
+test('单并发满时保留 RH 等待项，重启暂停，手动继续后只创建一次', async () => {
+  const app = setup()
+  const media = app.context.references(app.input.draftId, app.input.projectId)
+  app.context.references = () => media
+  app.context.routes = () => [{ accountId: app.input.expectedAccountId, configId: app.input.workflowConfigId, workflowId: app.input.expectedWorkflowId }]
+  app.context.capacity = async () => ({ limit: 1, occupied: 1 })
+  const input = { ...app.input, queueWhenBusy: true as const }
+  const waiting = await app.service.schedule(input)
+  assert.equal(waiting.localQueue?.paused, false)
+  assert.equal(app.service.reservationCount(app.input.expectedAccountId), 0)
+  assert.equal(app.creates, 0)
+  app.service.stop()
+  const next = new GenerationService(app.repository, app.context, app.gateway, app.previews, () => undefined)
+  try {
+    next.restore()
+    assert.equal(next.list()[0].localQueue?.paused, true)
+    app.context.capacity = async () => ({ limit: 1, occupied: 0 })
+    next.controlQueue({ id: waiting.id, action: 'resume' })
+    for (let i = 0; i < 40 && !app.creates; i++) await new Promise<void>((resolve) => setTimeout(resolve, 25))
+    assert.ok((await next.schedule(input)).taskId)
+    assert.equal(app.creates, 1)
+    assert.equal(next.list()[0].localQueue, undefined)
+  } finally { next.stop() }
+})
+
+test('取消本地等待不触发付费创建，退出只取消已经提交的 RH 视频', async () => {
+  const app = setup()
+  const remote = await app.service.submit(app.input)
+  let cancelled = 0
+  app.previews.get(remote.id).cancel = async () => { cancelled++ }
+  const local = await app.service.submit({ ...app.input, draftId: randomUUID(), requestId: randomUUID(), queueWhenBusy: true })
+  app.service.controlQueue({ id: local.id, action: 'cancel' })
+  assert.equal(app.records.get(local.id)?.preview.remoteStatus, 'cancelled')
+  await app.service.cancelRunningHubOnExit()
+  assert.equal(cancelled, 1)
+  assert.equal(app.creates, 1)
+  app.service.stop()
 })

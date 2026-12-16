@@ -433,7 +433,7 @@ export async function initializeWorkbench(): Promise<boolean> {
     }
     return showLocalDialog({ parent: window, title: '仍有生成任务未结束',
       message: (exiting ? '仍有排队、生成、下载或状态待核对的任务，确定退出软件？' : '仍有生成任务未结束，确定关闭此窗口？') + '\n\n' + (exiting
-        ? '退出会中断本地上传、下载和任务监听。关闭软件不等于取消远端任务，可能已计费；重启后需核对状态，不会自动重新提交生成。'
+        ? '退出会暂停本地等待项，并请求取消所有已提交且未结束的 RunningHub 视频任务。取消可能失败或已计费，重启后请核对异常项。其他来源的远端任务不受影响。'
         : '其他窗口仍保持打开，后台任务会继续。关闭此窗口不等于取消远端任务。'),
       cancelLabel: '继续等待', confirmLabel: exiting ? '仍然退出' : '关闭此窗口' })
   }
@@ -536,7 +536,24 @@ export async function initializeWorkbench(): Promise<boolean> {
     // 启动失败不阻塞工作台，不换端口、不降低授权，状态页提供人工处理入口。
     mcp.reportStartupFailure()
   }
-  app.once('will-quit', () => {
+  // 窗口全部通过未保存检查后才请求取消，避免用户返回编辑时误停远端任务。
+  let draining = false
+  let drained = false
+  app.on('will-quit', (event) => {
+    if (!drained && generation?.hasCloseActivity()) {
+      event.preventDefault()
+      if (draining) return
+      draining = true
+      taskQuitConfirmed = true
+      void generation.cancelRunningHubOnExit().catch(() => {
+        console.error('退出时未能完成 RunningHub 视频任务取消，请重新打开核对')
+      }).finally(() => {
+        drained = true
+        app.quit()
+      })
+      return
+    }
+    if (draining && !drained) { event.preventDefault(); return }
     workflowMonitor.stop()
     workflowRuns?.stop()
     imageGeneration?.stop()

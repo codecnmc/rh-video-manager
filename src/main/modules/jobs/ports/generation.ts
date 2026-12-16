@@ -7,7 +7,8 @@ export class GenerationRejectedError extends Error {}
 
 export interface GenerationRecord {
   id: string
-  phase: 'preparing' | 'submitting' | 'accepted' | 'uncertain' | 'rejected'
+  queuedInput?: import('../../../../shared/contracts/generation').SubmitGeneration
+  phase: 'waiting' | 'preparing' | 'submitting' | 'accepted' | 'uncertain' | 'rejected'
   createdAt: string
   draft: VideoDraft
   references: DraftReference[]

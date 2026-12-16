@@ -74,3 +74,12 @@ test('浮窗默认关闭，打开不修改草稿选择，切换项目或进入�
     assert.equal(useWorkbenchUi.getState().draftId, 'draft-b')
   } finally { useWorkbenchUi.setState(initial, true) }
 })
+
+test('RH 取消受理直接归入已取消，本地等待归入排队，取消不明保留待确认', () => {
+  const summary = summarizeQueue([
+    { ...task('running'), cancelState: 'requested' },
+    { ...task('unknown'), taskId: '', localQueue: { order: 1, paused: true } },
+    { ...task('running'), cancelState: 'uncertain' }
+  ])
+  assert.deepEqual(summary, { total: 3, running: 0, queued: 1, success: 0, failed: 0, cancelled: 1, unknown: 1 })
+})

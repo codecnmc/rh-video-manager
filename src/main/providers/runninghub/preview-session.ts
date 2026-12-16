@@ -24,7 +24,7 @@ export class RunningHubPreviewSession implements PreviewSession {
   private handshakeTimer: ReturnType<typeof setTimeout> | null = null
   private connectedAt = 0
   private stopped = false
-  private cancelPending = false
+  private cancelPending?: Promise<void>
   private failures = 0
   private resultAttempts = 0
   private polling: Promise<void> | null = null
@@ -246,7 +246,7 @@ export class RunningHubPreviewSession implements PreviewSession {
       }
       // 取消受理后只核对任务终态，预览输出接口不可用不能拖慢取消确认。
       if (this.state.cancelState === 'requested') {
-        this.update({ connection: 'connected', stage: '取消已受理，正在核对远端终态', notice: '取消请求已受理，尚未确认远端终止；不保证退款' })
+        this.update({ connection: 'connected', stage: '已取消', notice: '平台已接受取消请求，本地占位已释放；不保证退款' })
         this.failures = 0
         if (!this.stopped) this.timer = setTimeout(() => void this.poll(), 3000)
         return
@@ -353,10 +353,14 @@ export class RunningHubPreviewSession implements PreviewSession {
     }
   }
 
-  async cancel(): Promise<void> {
+  cancel(): Promise<void> {
+    // 退出与手动取消共用同一个请求，等待平台响应后再释放监听。
+    return this.cancelPending ??= this.requestCancel().finally(() => { this.cancelPending = undefined })
+  }
+
+  private async requestCancel(): Promise<void> {
     if (this.stopped || terminal.has(this.state.remoteStatus) || !this.credential) throw new Error('该任务不能再请求取消')
-    if (this.cancelPending || this.state.cancelState === 'requested') return
-    this.cancelPending = true
+    if (this.state.cancelState === 'requested') return
     this.update({ cancelState: 'requesting' })
     try {
       const response = z.object({ code: z.number() }).parse(await this.request('/task/openapi/cancel', {
@@ -367,7 +371,7 @@ export class RunningHubPreviewSession implements PreviewSession {
         this.update({ cancelState: 'rejected', notice: '取消被平台拒绝，请核对原账户和任务；任务状态继续查询' })
         throw new Error('平台未接受取消请求')
       }
-      this.update({ cancelState: 'requested', cancelRequestedAt: new Date().toISOString(), stage: '取消已受理，正在核对远端终态', notice: '平台已接受取消请求，计时已暂停，正在核对是否终止；不保证退款' })
+      this.update({ cancelState: 'requested', cancelRequestedAt: new Date().toISOString(), stage: '已取消', notice: '平台已接受取消请求，本地占位已释放；不保证退款' })
       if (this.timer) clearTimeout(this.timer)
       if (this.handshakeTimer) clearTimeout(this.handshakeTimer)
       this.socket?.close()
@@ -378,6 +382,6 @@ export class RunningHubPreviewSession implements PreviewSession {
       if (terminal.has(this.state.remoteStatus) || this.stopped) return
       if (this.state.cancelState !== 'rejected') this.update({ cancelState: 'uncertain', notice: '取消结果不明，继续查询；请勿重复生成' })
       throw new Error('取消结果未确认，请查看任务状态')
-    } finally { this.cancelPending = false }
+    }
   }
 }

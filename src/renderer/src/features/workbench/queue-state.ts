@@ -1,7 +1,10 @@
 import type { PreviewSnapshot } from '../../../../shared/contracts/preview'
 
 export function queueStatus(task: PreviewSnapshot) {
-  if (['success', 'failed', 'cancelled'].includes(task.remoteStatus)) return task.remoteStatus
+  if (task.localQueue) return 'queued'
+  if (task.remoteStatus === 'success' || task.remoteStatus === 'cancelled') return task.remoteStatus
+  if (task.provider !== 'comfyui' && task.cancelState === 'requested') return 'cancelled'
+  if (task.remoteStatus === 'failed') return 'failed'
   if (task.manualCancellationConfirmedAt) return 'cancelled'
   return ['requested', 'uncertain'].includes(task.cancelState) ? 'unknown' : task.remoteStatus
 }

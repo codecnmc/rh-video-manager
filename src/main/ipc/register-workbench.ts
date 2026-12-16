@@ -15,7 +15,7 @@ import { copyVideoDraftSchema, deleteWorkspaceEntitySchema, saveWorkspaceSchema 
 import type { Result } from '../../shared/contracts/desktop'
 import type { WorkspaceService } from '../application/workspace-service'
 import type { PreviewService, GenerationService } from '../modules/jobs'
-import { scheduleGenerationSchema, submitGenerationSchema } from '../../shared/contracts/generation'
+import { queueCommandSchema, scheduleGenerationSchema, submitGenerationSchema } from '../../shared/contracts/generation'
 import { consumptionFilterSchema } from '../../shared/contracts/consumption'
 import { downloadPreview, exportManagedVideo } from '../infrastructure/files/download-preview'
 import { generatedVideoName } from '../../shared/media-naming'
@@ -106,6 +106,7 @@ export function registerWorkbench(workspace: WorkspaceService, previews: Preview
   if (personalLibrary?.voices) registerVoices(handle, personalLibrary.voices)
   handle('workspace:load', () => workspace.load())
   if (personalLibrary?.closePrompts) registerWindowClose(handle, personalLibrary.closePrompts)
+  handle('generation:queue', async (input) => generation.controlQueue(queueCommandSchema.parse(input)))
   handle('generation:schedule', (input) => generation.schedule(scheduleGenerationSchema.parse(input)))
   handle('workspace:save', (input) => workspace.save(saveWorkspaceSchema.parse(input)))
   handle('workspace:copy-video', (input) => workspace.copyVideoDraft(copyVideoDraftSchema.parse(input)))

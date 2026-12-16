@@ -10,6 +10,7 @@ export const submitGenerationSchema = z.object({
   expectedAccountId: z.string().uuid(),
   expectedWorkflowId: z.string().min(1).max(100),
   expectedRevision: z.number().int().nonnegative(),
+  queueWhenBusy: z.literal(true).optional(),
   confirmed: z.literal(true),
   target: generationTargetSchema.optional(),
   replacement: z.object({
@@ -17,6 +18,11 @@ export const submitGenerationSchema = z.object({
     confirmed: z.literal(true)
   }).optional()
 })
+
+export const queueCommandSchema = z.object({
+  id: z.string().uuid(), action: z.enum(['pause', 'resume', 'first', 'last', 'cancel'])
+})
+export type QueueCommand = z.infer<typeof queueCommandSchema>
 
 export type SubmitGeneration = z.infer<typeof submitGenerationSchema>
 

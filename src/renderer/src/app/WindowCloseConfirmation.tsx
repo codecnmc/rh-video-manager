@@ -41,8 +41,8 @@ export function WindowCloseConfirmation() {
         ? '现在退出将中断本地上传、下载和任务监听。'
         : '关闭此窗口后，其他窗口与后台任务仍会继续。'}</AlertDialogPrimitive.Description>
       {prompt.preview && <p className="muted">调试预览：点击确认不会关闭窗口或退出应用。</p>}
-      <div className="window-close-warning"><strong>关闭软件不等于取消远端任务</strong>
-        <p>{prompt.exiting ? '远端任务可能仍在运行或已计费。重新打开后请核对状态，不会自动重新提交生成。' : '远端任务不会因为关闭这个窗口而取消，可能仍在运行或已计费。'}</p>
+      <div className="window-close-warning"><strong>{prompt.exiting ? '退出将请求取消所有未结束的 RunningHub 视频任务' : '关闭此窗口不会取消远端任务'}</strong>
+        <p>{prompt.exiting ? '本地等待项将保留并暂停，重启后需手动继续。取消可能失败或已计费，请核对异常项。其他来源的远端任务不受影响。' : '远端任务不会因为关闭这个窗口而取消，可能仍在运行或已计费。'}</p>
       </div>
       {error && <p className="field-error" role="alert">{error}</p>}
       <div className="dialog-actions" ref={actions}><Button variant="danger" disabled={responding} onClick={() => void respond(true)}>{prompt.exiting ? '仍然退出' : '关闭此窗口'}</Button>

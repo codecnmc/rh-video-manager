@@ -310,13 +310,13 @@ test('取消待确认时不访问输出接口，未知状态不伪造终态并�
     return new Response(JSON.stringify({ taskId: state.taskId, status: 'UNRECOGNIZED' }))
   }
   const session = new RunningHubPreviewSession({ initial: state, credential: 'test-only-key', workflowDefinition: definition,
-    emit: (event) => { if (event.type === 'state' && event.state.stage === '取消已受理，正在核对远端终态') finish?.() } })
+    emit: (event) => { if (event.type === 'state' && event.state.stage === '已取消') finish?.() } })
   try {
     session.start()
     await checked
     assert.equal(session.snapshot().remoteStatus, 'unknown')
     assert.equal(session.snapshot().completedAt, undefined)
-    assert.match(session.snapshot().notice, /尚未确认远端终止/)
+    assert.match(session.snapshot().notice, /平台已接受取消请求/)
   } finally { session.stop(); globalThis.fetch = originalFetch }
 })
 

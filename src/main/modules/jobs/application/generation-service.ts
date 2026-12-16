@@ -1,4 +1,4 @@
-import { scheduleGenerationSchema, submitGenerationSchema, type ScheduleGeneration, type SubmitGeneration } from '../../../../shared/contracts/generation'
+import { scheduleGenerationSchema, submitGenerationSchema, type QueueCommand, type ScheduleGeneration, type SubmitGeneration } from '../../../../shared/contracts/generation'
 import type { PreviewEvent, PreviewSnapshot } from '../../../../shared/contracts/preview'
 import { h3PromptSchema } from '../../../../shared/contracts/h3'
 import { continuousShotInputSchema } from '../../../../shared/contracts/continuity'
@@ -19,6 +19,9 @@ export class GenerationService {
   private readonly schedulingAccounts = new Set<string>()
   private readonly schedulingDrafts = new Set<string>()
   private stopped = false
+  private exiting = false
+  private queueTimer?: ReturnType<typeof setTimeout>
+  private readonly checking = new Set<string>()
   private snapshotPaused = false
   private readonly snapshotEvents = new Map<string, PreviewEvent>()
   private readonly archiving = new Map<string, AbortController>()
@@ -86,10 +89,10 @@ export class GenerationService {
   }
 
   reservationCount(accountId: string): number {
-    return this.repository.list().filter((job) => job.preview.accountId === accountId && !terminal(job.preview) && !job.preview.localReservationReleasedAt).length
+    return this.repository.list().filter((job) => job.phase !== 'waiting' && job.preview.accountId === accountId && !terminal(job.preview) && !job.preview.localReservationReleasedAt).length
   }
   private capacityBlock(accountId: string, capacity: { limit: number; occupied: number; externalReservations?: number }, replacements: Set<string>, currentId?: string): string | null {
-    const reserved = this.repository.list().filter((job) => job.id !== currentId && job.preview.accountId === accountId &&
+    const reserved = this.repository.list().filter((job) => job.phase !== 'waiting' && job.id !== currentId && job.preview.accountId === accountId &&
       !terminal(job.preview) && !job.preview.localReservationReleasedAt && !replacements.has(job.id))
     if (capacity.limit <= 0) return '远端同步的并发上限为 0，请核对该 Key 的并发权限'
     if (capacity.occupied >= capacity.limit) return `远端容量已满：当前任务 ${capacity.occupied}，并发上限 ${capacity.limit}`
@@ -104,13 +107,15 @@ export class GenerationService {
     return this.hasPending() || this.hasLocalStorageActivity()
   }
   hasCloseActivity(): boolean {
-    // 历史待确认只保留核对与占位保护，不把它当成退出时仍在执行的任务。
+    // 已有远端 ID 的 RH 视频即使监听断开，也要在退出前尝试取消。
     return this.hasLocalStorageActivity() || this.repository.list().some(({ preview }) =>
+      Boolean(preview.localQueue && !preview.localQueue.paused) ||
+      (preview.provider !== 'comfyui' && Boolean(preview.taskId) && !terminal(preview) && preview.cancelState !== 'requested') ||
       !terminal(preview) && ['queued', 'running'].includes(preview.remoteStatus) &&
       preview.connection !== 'disconnected' && !['requested', 'uncertain'].includes(preview.cancelState))
   }
   hasLocalStorageActivity(): boolean {
-    return this.busyAccounts.size > 0 || this.busyDrafts.size > 0 ||
+    return this.checking.size > 0 || this.busyAccounts.size > 0 || this.busyDrafts.size > 0 ||
       this.schedulingAccounts.size > 0 || this.schedulingDrafts.size > 0 || this.refreshingResults.size > 0 || this.refreshingConsumption.size > 0 || this.archiving.size > 0 || this.preparingContinuity.size > 0
   }
   pauseForSnapshot(): () => void {
@@ -185,7 +190,8 @@ export class GenerationService {
       job.preview[event.kind] = event.media
       if (event.kind === 'final' && job.preview.draft?.source === event.media.source) job.preview.draft = null
     }
-    this.releaseAcceptedCancellation(job)
+    const released = this.releaseAcceptedCancellation(job)
+    if (event.type === 'state' && (released || terminal(job.preview)) && this.waiting(job.preview.accountId).length) this.wakeQueue()
     try { this.repository.save(job) }
     catch (error) {
       if (event.type !== 'media' || event.kind !== 'sampling') throw error
@@ -375,6 +381,11 @@ export class GenerationService {
 
   restore(): void {
     for (const job of this.repository.list()) {
+      if (job.phase === 'waiting') {
+        // 上次会话的付费授权不触发开机自动提交。
+        if (job.preview.localQueue) this.updateWaiting(job, true)
+        continue
+      }
       job.preview.requestedDuration ??= job.draft.duration
       if (this.releaseAcceptedCancellation(job)) this.publish(job)
       if (job.preview.finalArchive?.status !== 'ready') job.preview.finalArchive = undefined
@@ -441,9 +452,109 @@ export class GenerationService {
     } finally { this.refreshingResults.delete(id) }
   }
 
+  private waiting(accountId: string) {
+    return this.repository.list().filter((job) => job.phase === 'waiting' && job.preview.accountId === accountId && job.preview.localQueue)
+      .sort((a, b) => a.preview.localQueue!.order - b.preview.localQueue!.order)
+  }
+
+  private enqueue(job: GenerationRecord, input: SubmitGeneration) {
+    const queue = this.waiting(job.preview.accountId)
+    job.phase = 'waiting'
+    job.queuedInput = input
+    job.preview.localQueue = { order: (queue[queue.length - 1]?.preview.localQueue?.order ?? 0) + 1, paused: false }
+    this.updateWaiting(job, this.exiting)
+    this.wakeQueue()
+    return job.preview
+  }
+
+  private updateWaiting(job: GenerationRecord, paused: boolean, notice = '') {
+    job.preview.localQueue!.paused = paused
+    job.preview.stage = paused ? '本地排队已暂停' : '本地排队中，等待 RunningHub 空位'
+    job.preview.connection = 'disconnected'
+    job.preview.notice = notice
+    this.publish(job)
+  }
+
+  controlQueue({ id, action }: QueueCommand): void {
+    if (this.stopped || this.exiting || this.snapshotPaused) throw new Error('正在退出或导出，不能调整队列')
+    const job = this.repository.list().find((item) => item.id === id)
+    const state = job?.preview.localQueue
+    if (!job || job.phase !== 'waiting' || !state) throw new Error('任务已离开本地队列，请刷新后核对')
+    if (action === 'cancel') {
+      job.phase = 'rejected'
+      delete job.queuedInput
+      job.preview = { ...job.preview, localQueue: undefined, remoteStatus: 'cancelled', connection: 'completed', stage: '已取消本地等待，未提交生成', notice: '' }
+      this.publish(job)
+      return
+    }
+    const queue = this.waiting(job.preview.accountId)
+    if (action === 'first') state.order = queue[0].preview.localQueue!.order - 1
+    if (action === 'last') state.order = queue[queue.length - 1].preview.localQueue!.order + 1
+    this.updateWaiting(job, action === 'pause' || (action !== 'resume' && state.paused))
+    this.wakeQueue()
+  }
+
+  private wakeQueue(delay = 250) {
+    if (this.stopped || this.exiting) return
+    clearTimeout(this.queueTimer)
+    this.queueTimer = setTimeout(() => {
+      if (this.stopped || this.exiting) return
+      if (this.snapshotPaused) { this.wakeQueue(10000); return }
+      const accounts = new Set(this.repository.list().filter((job) => job.phase === 'waiting' && !job.preview.localQueue?.paused)
+        .map((job) => job.preview.accountId))
+      if (!accounts.size) return
+      this.wakeQueue(10000)
+      for (const id of accounts) void this.dispatchNext(id).catch(() => {
+        // 数据库异常时不绕过落库保护，保留上次持久化的状态。
+        console.error('RunningHub 本地队列处理失败，请核对任务记录')
+      })
+    }, delay)
+    this.queueTimer.unref()
+  }
+
+  private async dispatchNext(accountId: string) {
+    if (this.checking.has(accountId) || this.busyAccounts.has(accountId) || this.schedulingAccounts.has(accountId)) return
+    this.checking.add(accountId)
+    try {
+      const capacity = await this.context.capacity(accountId).catch(() => null)
+      if (this.stopped || this.exiting || this.snapshotPaused || this.busyAccounts.has(accountId) || this.schedulingAccounts.has(accountId)) return
+      // 查询期间允许暂停、撤销和插队，领取前重新读取队首。
+      const job = this.waiting(accountId).find((item) => !item.preview.localQueue?.paused)
+      if (!job || !job.queuedInput) return
+      const input = job.queuedInput
+      if (!capacity || capacity.limit <= 0) {
+        this.updateWaiting(job, true, '无法确认账号并发权限，请检查账号后手动继续')
+        return
+      }
+      if (this.capacityBlock(accountId, capacity, new Set(input.replacement?.taskIds ?? []), job.id)) return
+      this.busyAccounts.add(accountId)
+      this.busyDrafts.add(input.draftId)
+      try {
+        job.phase = 'preparing'
+        job.preview = { ...job.preview, localQueue: undefined, connection: 'connecting', stage: '正在校验排队任务', notice: '' }
+        this.publish(job)
+        // 仅解析保存过的素材，绝不把后来绑定的文件带入已确认的付费请求。
+        const current = this.context.references(input.draftId, input.projectId)
+        const media = job.references.map((reference) => {
+          const item = current.find(({ reference: ref }) => ref.assetId === reference.assetId && ref.kind === reference.kind)
+          if (!item) throw new Error('排队时的参考素材已解除绑定或不可用，请重新确认生成')
+          return { reference, path: item.path }
+        })
+        await this.execute(job, input, media)
+      } catch (error) {
+        if (job.phase !== 'preparing') throw error
+        this.fail(job, error)
+      } finally {
+        this.busyAccounts.delete(accountId)
+        this.busyDrafts.delete(input.draftId)
+        this.wakeQueue()
+      }
+    } finally { this.checking.delete(accountId) }
+  }
+
   async schedule(input: ScheduleGeneration): Promise<PreviewSnapshot> {
     input = scheduleGenerationSchema.parse(input)
-    if (this.stopped) throw new Error('应用正在退出，不能提交')
+    if (this.stopped || this.exiting) throw new Error('应用正在退出，不能提交')
     const existing = this.repository.list().find((job) => job.id === input.requestId)
     if (existing) {
       if (existing.preview.projectId !== input.projectId || existing.preview.draftId !== input.draftId) throw new Error('提交标识与原任务不一致')
@@ -462,9 +573,12 @@ export class GenerationService {
       }
       const routes = this.context.routes?.() ?? []
       const blocked: string[] = []
+      const waiting: typeof routes = []
       for (const route of routes) {
-        if (this.stopped) throw new Error('应用正在退出，不能提交')
-        if (this.busyAccounts.has(route.accountId) || this.schedulingAccounts.has(route.accountId)) {
+        if (this.stopped || this.exiting) throw new Error('应用正在退出，不能提交')
+        if (this.busyAccounts.has(route.accountId) || this.schedulingAccounts.has(route.accountId) ||
+          (input.queueWhenBusy && this.waiting(route.accountId).some((job) => !job.preview.localQueue?.paused))) {
+          waiting.push(route)
           blocked.push('账号正在准备另一笔提交，请稍候')
           continue
         }
@@ -476,20 +590,32 @@ export class GenerationService {
             blocked.push('账号队列容量查询失败，未确认有无空位；余额同步成功不代表队列同步成功，请在账号池检查队列同步状态')
             continue
           }
-          if (this.stopped) throw new Error('应用正在退出，不能提交')
+          if (this.stopped || this.exiting) throw new Error('应用正在退出，不能提交')
           const reason = this.capacityBlock(route.accountId, capacity, replacements)
-          if (reason) { blocked.push(reason); continue }
+          if (reason) {
+            if (capacity.limit > 0) waiting.push(route)
+            blocked.push(reason)
+            continue
+          }
           // 一旦选定并进入提交流程就不换号；即使上传或受理失败也只返回原任务。
           return await this.submit({ ...input, workflowConfigId: route.configId, expectedAccountId: route.accountId, expectedWorkflowId: route.workflowId })
         } finally { this.schedulingAccounts.delete(route.accountId) }
+      }
+      if (input.queueWhenBusy && waiting.length) {
+        const route = waiting.sort((a, b) => this.waiting(a.accountId).length - this.waiting(b.accountId).length)[0]
+        return await this.prepareSubmission({ ...input, workflowConfigId: route.configId, expectedAccountId: route.accountId, expectedWorkflowId: route.workflowId }, true)
       }
       throw new Error(routes.length ? [...new Set(blocked)].join('\n') : '没有可调度的账号工作流，请为启用账号设置默认工作流')
     } finally { this.schedulingDrafts.delete(input.draftId) }
   }
 
   async submit(input: SubmitGeneration): Promise<PreviewSnapshot> {
+    return this.prepareSubmission(input, false)
+  }
+
+  private async prepareSubmission(input: SubmitGeneration, waitForSlot: boolean): Promise<PreviewSnapshot> {
     input = submitGenerationSchema.parse(input)
-    if (this.stopped) throw new Error('应用正在退出，不能提交')
+    if (this.stopped || this.exiting) throw new Error('应用正在退出，不能提交')
     const existing = this.repository.list().find((job) => job.id === input.requestId)
     if (existing) {
       if (existing.preview.projectId !== input.projectId || existing.preview.draftId !== input.draftId || existing.preview.workflowConfigId !== input.workflowConfigId) throw new Error('提交标识与原任务不一致')
@@ -497,10 +623,13 @@ export class GenerationService {
     }
     const workflow = this.context.workflow(input.workflowConfigId)
     if (workflow.accountId !== input.expectedAccountId || workflow.workflowId !== input.expectedWorkflowId) throw new Error('工作流归属或线上 ID 已变化，请重新选择并确认')
-    if (workflow.provider !== 'comfyui' && this.busyAccounts.has(workflow.accountId)) throw new Error('该账号正在准备另一笔提交，请稍后再试')
+    const rh = workflow.provider !== 'comfyui'
+    const defer = rh && input.queueWhenBusy && (waitForSlot || this.busyAccounts.has(workflow.accountId) ||
+      this.waiting(workflow.accountId).some((job) => !job.preview.localQueue?.paused))
+    if (rh && !defer && this.busyAccounts.has(workflow.accountId)) throw new Error('该账号正在准备另一笔提交，请稍后再试')
     if (this.busyDrafts.has(input.draftId)) throw new Error('该草稿已有未完成的提交，请稍候')
     const replacements = this.confirmedReplacements(input)
-    if (workflow.provider !== 'comfyui') this.busyAccounts.add(workflow.accountId)
+    if (rh && !defer) this.busyAccounts.add(workflow.accountId)
     this.busyDrafts.add(input.draftId)
     let job: GenerationRecord | undefined
     try {
@@ -514,7 +643,7 @@ export class GenerationService {
       }
       if (!media.some((item) => item.reference.kind !== 'audio')) throw new Error('全能参考生成至少需要一张图片或一段视频')
       if (draft.instanceMode === 'auto') draft.instance = draft.duration <= 5 && media.filter((item) => item.reference.kind === 'image').length <= 3 ? 'default' : 'plus'
-      const credential = this.context.credential(workflow.accountId)
+      if (this.exiting || this.stopped) throw new Error('应用正在退出，不能提交')
       job = { id: input.requestId, phase: 'preparing', createdAt: new Date().toISOString(), draft,
         references: media.map((item) => item.reference), previewDefinition: null,
         ...(replacements.size ? { replacedTaskIds: [...replacements], regenerationConfirmedAt: new Date().toISOString() } : {}),
@@ -524,28 +653,51 @@ export class GenerationService {
           requestedDuration: draft.duration,
           capabilities: { status: 'checking', sampling: null, draft: null, final: null, unclassifiedOutputs: 0 },
           step: 0, total: 0, samplingStep: 0, samplingTotal: 0, sampling: null, draft: null, final: null, notice: '', cancelState: 'none' } }
+      if (defer) return this.enqueue(job, input)
       // 在任何网络等待前落库；同草稿双击、跨窗口提交和重启不能丢掉占用记录。
       this.publish(job)
       const capacity = await this.context.capacity(workflow.accountId)
       // 手动重生成仅忽略已确认旧记录的本地预留，平台实际占用仍必须通过容量检查。
       const blocked = this.capacityBlock(workflow.accountId, capacity, replacements, job.id)
+      if (blocked && rh && input.queueWhenBusy && capacity.limit > 0) return this.enqueue(job, input)
       if (blocked) throw new Error(blocked)
+      return await this.execute(job, input, media)
+    } catch (error) {
+      if (!job || job.phase !== 'preparing') throw error
+      return this.fail(job, error)
+    } finally {
+      if (rh && !defer) this.busyAccounts.delete(workflow.accountId)
+      this.busyDrafts.delete(input.draftId)
+    }
+  }
+
+  private async execute(job: GenerationRecord, input: SubmitGeneration, media: ReturnType<GenerationContext['references']>): Promise<PreviewSnapshot> {
+    const draft = job.draft
+    try {
+      if (this.exiting || this.stopped) throw new Error('应用退出，未提交生成')
+      const workflow = this.context.workflow(input.workflowConfigId)
+      if (workflow.accountId !== input.expectedAccountId || workflow.workflowId !== input.expectedWorkflowId ||
+        (workflow.provider ?? 'runninghub') !== job.preview.provider) throw new Error('工作流已变更，请重新确认')
+      const credential = this.context.credential(workflow.accountId)
+      const replacements = new Set(input.replacement?.taskIds ?? [])
       this.context.resolveTarget?.(draft.resolution, input.target ?? draft.generationTarget, input.routingRevision)
       const plan = await this.gateway.prepare(workflow.workflowId, credential, draft)
       job.previewDefinition = plan.previewDefinition
       const uploaded: { reference: typeof media[number]['reference']; filename: string }[] = []
       for (const item of media) {
-        if (this.stopped) throw new Error('应用退出，素材上传中断，未提交生成')
+        if (this.stopped || this.exiting) throw new Error('应用退出，素材上传中断，未提交生成')
         job.preview.stage = `上传参考素材 ${uploaded.length + 1}/${media.length}`
         this.publish(job)
         uploaded.push({ reference: item.reference, filename: await plan.upload(item.path, item.reference.kind) })
       }
-      if (this.stopped) throw new Error('应用退出，未提交生成')
+      if (this.stopped || this.exiting) throw new Error('应用退出，未提交生成')
       const latestCapacity = await this.context.capacity(workflow.accountId)
       const latestBlocked = this.capacityBlock(workflow.accountId, latestCapacity, replacements, job.id)
+      if (latestBlocked && input.queueWhenBusy && workflow.provider !== 'comfyui' && latestCapacity.limit > 0) return this.enqueue(job, input)
       if (latestBlocked) throw new Error(`上传期间账号容量已变化，未发起生成：${latestBlocked}`)
-      if (this.stopped) throw new Error('应用退出，未提交生成')
+      if (this.stopped || this.exiting) throw new Error('应用退出，未提交生成')
       this.context.resolveTarget?.(draft.resolution, input.target ?? draft.generationTarget, input.routingRevision)
+      delete job.queuedInput
       job.phase = 'submitting'
       job.preview.submittedAt = new Date().toISOString()
       job.preview.stage = workflow.provider === 'comfyui' ? '正在提交到指定 ComfyUI 队列，请勿重复操作' : '正在提交付费生成，请勿重复操作'
@@ -558,22 +710,64 @@ export class GenerationService {
       if (!this.stopped) this.listen(job, credential)
       return job.preview
     } catch (error) {
-      if (job) {
-        const uncertain = job.phase === 'accepted' || job.phase === 'submitting' && !(error instanceof GenerationRejectedError)
-        job.phase = uncertain ? 'uncertain' : 'rejected'
-        job.preview = { ...job.preview, remoteStatus: uncertain ? 'unknown' : 'failed', connection: uncertain ? 'disconnected' : 'completed',
-          stage: uncertain ? '提交受理待核对' : error instanceof GenerationRejectedError ? '平台明确拒绝创建任务' : '提交前失败，未发起生成', notice: uncertain
-            ? `无法确认服务是否已受理，请到${workflow.provider === 'comfyui' ? '指定 ComfyUI' : ' RunningHub'}核对；本任务不会自动重提或切换来源`
-            : error instanceof Error ? error.message : '生成准备失败' }
-        this.publish(job)
-        return job.preview
+      return this.fail(job, error)
+    }
+  }
+
+  private fail(job: GenerationRecord, error: unknown): PreviewSnapshot {
+    // 已领取但尚未调用 create 的队列任务可在正常退出时安全退回，等待手动恢复。
+    if (this.exiting && job.phase === 'preparing' && job.queuedInput) return this.enqueue(job, job.queuedInput)
+    delete job.queuedInput
+    const uncertain = job.phase === 'accepted' || job.phase === 'submitting' && !(error instanceof GenerationRejectedError)
+    job.phase = uncertain ? 'uncertain' : 'rejected'
+    job.preview = { ...job.preview, remoteStatus: uncertain ? 'unknown' : 'failed', connection: uncertain ? 'disconnected' : 'completed',
+      stage: uncertain ? '提交受理待核对' : error instanceof GenerationRejectedError ? '平台明确拒绝创建任务' : '提交前失败，未发起生成', notice: uncertain
+        ? `无法确认服务是否已受理，请到${job.preview.provider === 'comfyui' ? '指定 ComfyUI' : ' RunningHub'}核对；本任务不会自动重提或切换来源`
+        : error instanceof Error ? error.message : '生成准备失败' }
+    this.publish(job)
+    return job.preview
+  }
+
+  async cancelRunningHubOnExit(): Promise<void> {
+    this.exiting = true
+    clearTimeout(this.queueTimer)
+    for (const job of this.repository.list()) {
+      if (job.phase === 'waiting' && job.preview.localQueue && !job.preview.localQueue.paused) this.updateWaiting(job, true)
+    }
+    const attempted = new Set<string>()
+    const cancellations: Promise<void>[] = []
+    const collect = () => {
+      for (const job of this.repository.list()) {
+        const task = job.preview
+        if (task.provider === 'comfyui' || !task.taskId || terminal(task) || task.cancelState === 'requested' || attempted.has(job.id)) continue
+        attempted.add(job.id)
+        cancellations.push((async () => {
+          try {
+            this.listen(job)
+            await this.previews.get(job.id).cancel()
+          } catch {
+            // 无法恢复监听时也要保存取消异常，不能把退出当作平台回执。
+            const latest = this.repository.list().find((item) => item.id === job.id)
+            if (!latest || terminal(latest.preview) || ['requested', 'rejected', 'uncertain'].includes(latest.preview.cancelState)) return
+            latest.preview.cancelState = 'uncertain'
+            latest.preview.notice = '退出时未能确认取消结果，请核对原账号任务'
+            this.publish(latest)
+          }
+        })().catch(() => { console.error('无法保存退出取消结果') }))
       }
-      throw error
-    } finally { this.busyAccounts.delete(workflow.accountId); this.busyDrafts.delete(input.draftId) }
+    }
+    collect()
+    // 等待在途 create 返回真实 ID；退出标志阻止准备阶段再发起付费请求。
+    while (this.busyDrafts.size || this.schedulingDrafts.size || this.checking.size) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 150))
+      collect()
+    }
+    await Promise.all(cancellations)
   }
 
   stop(): void {
     this.stopped = true
+    clearTimeout(this.queueTimer)
     for (const timer of this.archiveTimers.values()) clearTimeout(timer)
     this.archiveTimers.clear()
     for (const controller of this.archiving.values()) controller.abort()

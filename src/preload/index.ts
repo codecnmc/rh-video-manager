@@ -111,6 +111,7 @@ const api: DesktopApi = {
   restartForMediaStorage: () => ipcRenderer.invoke('settings:restart-for-media'),
   copyVideoDraft: (input) => ipcRenderer.invoke('workspace:copy-video', input),
   submitGeneration: (input) => ipcRenderer.invoke('generation:submit', input),
+  controlGenerationQueue: (input) => ipcRenderer.invoke('generation:queue', input),
   scheduleGeneration: (input) => ipcRenderer.invoke('generation:schedule', input),
   refreshGenerationResults: (id, workflowUnchangedConfirmed) => ipcRenderer.invoke('generation:refresh-results', { id, workflowUnchangedConfirmed }),
   consumptionLedger: (filter) => ipcRenderer.invoke('generation:consumption-ledger', filter),
