@@ -6,9 +6,9 @@ const root = resolve('resources/skills')
 const source = join(root, 'director-workbench')
 const definitions = [
   ['workbench-storyboard', '导演分镜', 'storyboard', '拆解剧本、设计分镜时间轴、机位、表演、逐镜声音与剪辑接点。不写平台提示词，不生图，不实际剪辑。'],
-  ['workbench-h3-prompts', 'H3 视频提示词', 'prompt', '将已确认分镜编译为 H3 Ref2VA 六节提示词，核对真实素材标签与连续性；获准时保存草稿。不重新导演，不付费生成。'],
+  ['workbench-h3-prompts', 'H3 视频提示词', 'prompt', '为工作台编写 2–15 秒 H3 Ref2VA 六节提示词，核对真实引用和连续性，获准后保存草稿。用户明确要求生成视频时，将已保存草稿交给 workbench-mcp 按指定来源或自动路由排队。'],
   ['workbench-editing', '素材复核与剪辑', 'editing', '基于真实视频与声音证据检查连续性、选择素材和切点；按授权非破坏编辑。不自动改写分镜或生成提示词，不付费补拍。'],
-  ['workbench-mcp', '工作台 MCP', null, '接入 AI 视频工作台 MCP，查询授权范围、素材、剧本、草稿与排片，按授权操作并回读。不负责导演、提示词创作或剪辑判断，不扩大权限。']
+  ['workbench-mcp', '工作台 MCP', null, '接入 AI 视频工作台 MCP，查询和管理素材、剧本、视频草稿与排片。用户明确要求生成视频时，在预授权内使用 RunningHub（RH）、ComfyUI 或自动路由批量排队并回查任务。']
 ]
 
 for (const [id, title, module, description] of definitions) {

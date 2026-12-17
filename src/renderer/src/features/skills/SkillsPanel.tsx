@@ -9,9 +9,9 @@ import './skills.css'
 
 const skills: { id: BuiltinSkillId; title: string; scope: string }[] = [
   { id: 'workbench-storyboard', title: '导演分镜', scope: '剧本拆解 · 机位表演 · 时间轴 · 声音与剪辑交接' },
-  { id: 'workbench-h3-prompts', title: 'H3 视频提示词', scope: 'Ref2VA 六节 · 真实引用 · 连续镜头 · 草稿保存' },
+  { id: 'workbench-h3-prompts', title: 'H3 视频提示词', scope: '2–15 秒 · Ref2VA 六节 · 真实引用 · 连续镜头与草稿保存' },
   { id: 'workbench-editing', title: '素材复核与剪辑', scope: '素材取证 · 连续性 · 切点节奏 · 非破坏剪辑' },
-  { id: 'workbench-mcp', title: '工作台 MCP', scope: '连接授权 · 素材查询导入 · 草稿与排片操作' },
+  { id: 'workbench-mcp', title: '工作台 MCP', scope: '素材与草稿 · 排片 · RH / ComfyUI 视频批量提交、自动路由与进度查询' },
   { id: 'jianying-draft-editor', title: '剪映草稿剪辑', scope: '素材导入 · Python 草稿 · 声音字幕 · 原生黑白滤镜' }
 ]
 
