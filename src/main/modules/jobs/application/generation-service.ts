@@ -33,6 +33,11 @@ export class GenerationService {
     private readonly gateway: GenerationGateway, private readonly previews: PreviewService,
     private readonly emit: (event: PreviewEvent) => void, private readonly finalArchive?: FinalVideoArchive) {}
 
+  private findJob(id: string): GenerationRecord | undefined {
+    if (this.repository.findById) return this.repository.findById(id)
+    return this.repository.list().find(job => job.id === id)
+  }
+
   list(): PreviewSnapshot[] {
     const jobs = this.repository.list()
     return jobs.map((job) => ({ ...job.preview, continuitySourceJobId: this.continuitySource(job, jobs) }))
@@ -62,7 +67,7 @@ export class GenerationService {
   async refreshConsumption(id: string): Promise<void> {
     if (this.stopped || this.snapshotPaused) throw new Error('应用正在退出或导出，请稍后补查费用')
     if (this.refreshingConsumption.has(id)) throw new Error('正在补查该任务费用')
-    const original = this.repository.list().find((job) => job.id === id)
+    const original = this.findJob(id)
     if (!original || !/^\d{8,30}$/.test(original.preview.taskId) ||
       original.preview.remoteStatus !== 'success') throw new Error('仅可补查生成成功的任务费用')
     if (!this.gateway.queryConsumption) throw new Error('当前服务未接入费用查询')
@@ -71,7 +76,7 @@ export class GenerationService {
       const consumption = taskConsumptionSchema.parse(await this.gateway.queryConsumption(original.preview.taskId,
         this.context.credential(original.preview.accountId)))
       if (this.stopped || this.snapshotPaused) throw new Error('费用保存已停止，请稍后重试')
-      const job = this.repository.list().find((item) => item.id === id)
+      const job = this.findJob(id)
       if (!job || job.preview.remoteStatus !== 'success' || job.preview.taskId !== original.preview.taskId || job.preview.accountId !== original.preview.accountId) throw new Error('任务记录已变化，请刷新后重试')
       // 只补费用，不恢复监听、修改终态、下载输出或触发付费提交。
       job.preview.consumption = mergeTaskConsumption(job.preview.consumption, consumption)
@@ -177,7 +182,7 @@ export class GenerationService {
       this.snapshotEvents.set(`${id}/${event.type === 'state' ? 'state' : event.kind}`, event)
       return event
     }
-    const job = this.repository.list().find((item) => item.id === id)
+    const job = this.findJob(id)
     if (!job) return event
     if (event.type === 'state') job.preview = { ...job.preview, ...event.state,
       consumption: event.state.consumption ? mergeTaskConsumption(job.preview.consumption, event.state.consumption) : job.preview.consumption,
@@ -227,27 +232,27 @@ export class GenerationService {
     void this.finalArchive.save({ jobId: job.id, projectId: job.preview.projectId, draftId: job.preview.draftId,
       title: job.draft.title, prompt: job.draft.prompt, source: media.source, submittedAt: job.preview.submittedAt ?? job.createdAt }, controller.signal).then((assetId) => {
       if (this.stopped) return
-      const current = this.repository.list().find((item) => item.id === job.id)
+      const current = this.findJob(job.id)
       if (!current) return
       current.preview.finalArchive = { status: 'ready', source: media.source, attempts, assetId }
       this.publish(current)
       this.prepareContinuity(current)
     }).catch(() => {
       if (this.stopped) return
-      const current = this.repository.list().find((item) => item.id === job.id)
+      const current = this.findJob(job.id)
       if (!current) return
       current.preview.finalArchive = { status: 'failed', source: media.source, attempts,
         error: '成片本地归档失败，请检查网络、磁盘空间和目录权限；可重试归档，不会重新生成或扣费' }
       this.publish(current)
       if (attempts < 3) this.archiveTimers.set(job.id, setTimeout(() => {
         this.archiveTimers.delete(job.id)
-        const latest = this.repository.list().find((item) => item.id === job.id)
+        const latest = this.findJob(job.id)
         if (latest) this.archiveFinal(latest)
       }, attempts === 1 ? 5000 : 30000))
     }).finally(() => {
       this.archiving.delete(job.id)
       if (this.stopped) return
-      const latest = this.repository.list().find((item) => item.id === job.id)
+      const latest = this.findJob(job.id)
       if (latest?.preview.final && latest.preview.final.source !== media.source) this.archiveFinal(latest)
     }).catch(() => {
       if (this.stopped) return
@@ -274,13 +279,13 @@ export class GenerationService {
         const result = await this.finalArchive.prepareContinuity({ jobId: job.id, projectId: job.preview.projectId,
           draftId: job.preview.draftId, title: job.draft.title, assetId, seconds: job.continuityRequest?.tailSeconds ?? job.draft.continuityTailSeconds ?? 1 }, controller.signal, authorize)
         authorize()
-        const current = this.repository.list().find((item) => item.id === job.id)
+        const current = this.findJob(job.id)
         if (this.stopped || !current || current.preview.finalArchive?.assetId !== assetId || current.preview.final?.source !== archive.source) return
         current.preview.continuityReference = { status: 'ready', sourceAssetId: assetId, ...result }
         this.publish(current)
       } catch {
         if (this.stopped) return
-        const current = this.repository.list().find((item) => item.id === job.id)
+        const current = this.findJob(job.id)
         if (!current || current.preview.finalArchive?.assetId !== assetId) return
         current.preview.continuityReference = { status: 'failed', sourceAssetId: assetId,
           error: '衔接素材未完成，请检查内置媒体引擎、素材与磁盘后重试；不会重新生成或扣费' }
@@ -288,7 +293,7 @@ export class GenerationService {
       } finally {
         this.preparingContinuity.delete(job.id)
         if (!this.stopped) {
-          const latest = this.repository.list().find((item) => item.id === job.id)
+          const latest = this.findJob(job.id)
           if (latest?.preview.finalArchive?.assetId !== assetId && latest) this.prepareContinuity(latest)
         }
       }
@@ -304,7 +309,7 @@ export class GenerationService {
     if (this.stopped) throw new Error('应用正在退出')
     if (!this.finalArchive?.prepareContinuity) throw new Error('尾段处理服务未配置')
     if (!Number.isInteger(input.tailSeconds) || input.tailSeconds < 1 || input.tailSeconds > 5) throw new Error('尾段时长须为 1–5 秒')
-    const job = this.repository.list().find((item) => item.id === input.jobId)
+    const job = this.findJob(input.jobId)
     const archive = job?.preview.finalArchive
     if (!job || job.preview.projectId !== input.projectId || job.preview.draftId !== input.draftId ||
       job.preview.remoteStatus !== 'success' || archive?.status !== 'ready' || archive.assetId !== input.sourceAssetId ||
@@ -330,7 +335,7 @@ export class GenerationService {
 
   confirmCancellation(input: { id: string; expectedTaskId: string; confirmed: true }): PreviewSnapshot {
     if (this.stopped) throw new Error('应用正在退出')
-    const job = this.repository.list().find((item) => item.id === input.id)
+    const job = this.findJob(input.id)
     if (!input.confirmed || !job?.preview.taskId || job.preview.taskId !== input.expectedTaskId ||
       !['accepted', 'uncertain'].includes(job.phase) || terminal(job.preview)) throw new Error('任务状态已变化，请刷新后核对')
     if (job.preview.remoteStatus !== 'unknown' && job.preview.cancelState !== 'requested' && job.preview.connection !== 'disconnected') {
@@ -347,7 +352,7 @@ export class GenerationService {
 
   releaseReservation(input: { id: string; expectedTaskId: string; confirmed: true }): PreviewSnapshot {
     if (this.stopped) throw new Error('应用正在退出')
-    const job = this.repository.list().find((item) => item.id === input.id)
+    const job = this.findJob(input.id)
     if (!input.confirmed || !job?.preview.taskId || job.preview.taskId !== input.expectedTaskId ||
       !['accepted', 'uncertain'].includes(job.phase) || terminal(job.preview)) throw new Error('任务状态已变化，请刷新后核对；无远端 ID 的受理不明任务不能解除占位')
     if (job.preview.localReservationReleasedAt) return job.preview
@@ -362,7 +367,7 @@ export class GenerationService {
 
   retryFinalArchive(id: string): void {
     if (this.stopped) throw new Error('应用正在退出')
-    const job = this.repository.list().find((item) => item.id === id)
+    const job = this.findJob(id)
     if (!job?.preview.final) throw new Error('该任务尚无最终成片')
     if (job.preview.finalArchive?.status === 'ready') {
       if (job.preview.continuityReference?.status !== 'ready' && !this.preparingContinuity.has(id)) {
@@ -429,7 +434,7 @@ export class GenerationService {
   async refreshResults(id: string, workflowUnchangedConfirmed: boolean): Promise<PreviewSnapshot> {
     if (this.stopped) throw new Error('应用正在退出，不能重新获取结果')
     if (this.refreshingResults.has(id)) throw new Error('正在重新获取该任务结果，请稍候')
-    const original = this.repository.list().find((job) => job.id === id)
+    const original = this.findJob(id)
     if (!original?.preview.taskId || !terminal(original.preview)) throw new Error('只能重新获取已有终态任务的结果')
     this.refreshingResults.add(id)
     try {
@@ -438,7 +443,7 @@ export class GenerationService {
       const definition = workflowUnchangedConfirmed && original.preview.provider !== 'comfyui'
         ? await this.gateway.inspectPreview(original.preview.workflowId, credential) : original.previewDefinition
       if (this.stopped) throw new Error('应用正在退出，结果获取已停止')
-      const job = this.repository.list().find((item) => item.id === id)
+      const job = this.findJob(id)
       if (!job || job.preview.taskId !== original.preview.taskId || !terminal(job.preview)) throw new Error('任务记录已变化，请重新载入')
       if (workflowUnchangedConfirmed && original.preview.provider !== 'comfyui') {
         job.previewDefinition = definition
@@ -477,7 +482,7 @@ export class GenerationService {
 
   controlQueue({ id, action }: QueueCommand): void {
     if (this.stopped || this.exiting || this.snapshotPaused) throw new Error('正在退出或导出，不能调整队列')
-    const job = this.repository.list().find((item) => item.id === id)
+    const job = this.findJob(id)
     const state = job?.preview.localQueue
     if (!job || job.phase !== 'waiting' || !state) throw new Error('任务已离开本地队列，请刷新后核对')
     if (action === 'cancel') {
@@ -555,7 +560,7 @@ export class GenerationService {
   async schedule(input: ScheduleGeneration): Promise<PreviewSnapshot> {
     input = scheduleGenerationSchema.parse(input)
     if (this.stopped || this.exiting) throw new Error('应用正在退出，不能提交')
-    const existing = this.repository.list().find((job) => job.id === input.requestId)
+    const existing = this.findJob(input.requestId)
     if (existing) {
       if (existing.preview.projectId !== input.projectId || existing.preview.draftId !== input.draftId) throw new Error('提交标识与原任务不一致')
       return existing.preview
@@ -616,7 +621,7 @@ export class GenerationService {
   private async prepareSubmission(input: SubmitGeneration, waitForSlot: boolean): Promise<PreviewSnapshot> {
     input = submitGenerationSchema.parse(input)
     if (this.stopped || this.exiting) throw new Error('应用正在退出，不能提交')
-    const existing = this.repository.list().find((job) => job.id === input.requestId)
+    const existing = this.findJob(input.requestId)
     if (existing) {
       if (existing.preview.projectId !== input.projectId || existing.preview.draftId !== input.draftId || existing.preview.workflowConfigId !== input.workflowConfigId) throw new Error('提交标识与原任务不一致')
       return existing.preview
@@ -747,7 +752,7 @@ export class GenerationService {
             await this.previews.get(job.id).cancel()
           } catch {
             // 无法恢复监听时也要保存取消异常，不能把退出当作平台回执。
-            const latest = this.repository.list().find((item) => item.id === job.id)
+            const latest = this.findJob(job.id)
             if (!latest || terminal(latest.preview) || ['requested', 'rejected', 'uncertain'].includes(latest.preview.cancelState)) return
             latest.preview.cancelState = 'uncertain'
             latest.preview.notice = '退出时未能确认取消结果，请核对原账号任务'

@@ -21,6 +21,7 @@ export interface GenerationRecord {
 }
 
 export interface GenerationRepository {
+  findById?(id: string): GenerationRecord | undefined
   list(): GenerationRecord[]
   save(record: GenerationRecord): void
 }

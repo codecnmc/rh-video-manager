@@ -22,6 +22,11 @@ const recordSchema = z.object({
 export class SqliteGenerationRepository implements GenerationRepository {
   constructor(private readonly database: DatabaseSync,
     private readonly samplingFiles?: { save(id: string, media: PreviewMedia): PreviewMedia }) {}
+  findById(id: string): GenerationRecord | undefined {
+    // 轮询事件只读取目标快照，避免在窗口消息线程上解析全部历史提示词。
+    const row = this.database.prepare('SELECT snapshot FROM generation_jobs WHERE id = ?').get(id)
+    return row ? recordSchema.parse(JSON.parse(String(row.snapshot)) as unknown) : undefined
+  }
   list(): GenerationRecord[] {
     return this.database.prepare('SELECT snapshot FROM generation_jobs ORDER BY created_at DESC, id').all()
       .map((row) => recordSchema.parse(JSON.parse(String(row.snapshot)) as unknown))
