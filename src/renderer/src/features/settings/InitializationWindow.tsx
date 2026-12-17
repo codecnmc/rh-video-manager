@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
-import { faCloud, faServer, faCheck, faArrowRight, faFolderOpen, faPlug, faCircleNotch } from '@fortawesome/free-solid-svg-icons'
+import { faCloud, faDownload, faServer, faCheck, faArrowRight, faFolderOpen, faPlug, faCircleNotch } from '@fortawesome/free-solid-svg-icons'
 import { initialWorkflows, initializeSourceSchema, type InitializationStatus, type InitializeSource, type InitializationIntegrationResult } from '@contracts/initialization'
 import { comfySourceSchema, type ComfySource } from '@contracts/generation-sources'
 import { builtinSkillIdSchema, type BuiltinSkillId } from '@contracts/skills'
@@ -123,11 +123,16 @@ export function InitializationWindow() {
           onChange={(event) => rh.setValue(workflow.name === '声音克隆' ? 'voiceClone' : 'voiceDesign', event.target.checked)} /><span><strong>{workflow.name}{workflow.required ? '（必选）' : ''}</strong><small>{workflow.workflowId}</small></span></label>)}</div>
         <p className="muted">声音工作流已内置应用表单和默认参数，校验通过后直接使用。</p><button type="submit" hidden /></form>
         : <div className="initialization-form"><label htmlFor="setup-comfy-name">连接名称<Input id="setup-comfy-name" {...comfy.register('name')} /></label><label htmlFor="setup-comfy-address">服务地址<Input id="setup-comfy-address" placeholder="http://127.0.0.1:8188" {...comfy.register('address')} /></label>
-          <div className="pane-toolbar"><h3>视频工作流</h3><Button variant="outline" onClick={() => void act(async () => {
-            const json = unwrap(await desktop().importComfyWorkflow())
-            if (json !== null) comfy.setValue('workflows', [{ id: localWorkflows[0]?.id ?? crypto.randomUUID(), name: localWorkflows[0]?.name ?? 'H3 全能参考', kind: 'video', purpose: 'video', enabled: true, workflow: json }])
-          })}>{localWorkflows.length ? '更换 API 工作流' : '导入 API 工作流 JSON'}</Button></div>
-          <p className="muted">在 ComfyUI 中导出 API 格式，普通画布 JSON 无法执行。</p>{localWorkflows.map((workflow, index) => <div className="initialization-local-workflow" key={workflow.id}><label htmlFor={`setup-workflow-${index}`}>工作流名称<Input id={`setup-workflow-${index}`} {...comfy.register(`workflows.${index}.name`)} /></label><span className="muted">用途：视频 · H3 全能参考 · 已启用</span><p>API 工作流 JSON 已导入</p></div>)}
+          <div className="pane-toolbar"><h3>视频工作流</h3><div className="button-row">
+            <Button type="button" variant="outline" onClick={() => void act(async () => {
+              unwrap(await desktop().exportWorkflowTemplate('accelerated'))
+            }, '正在保存加速版工作流…')}><FontAwesomeIcon icon={faDownload} />下载加速版</Button>
+            <Button type="button" variant="outline" onClick={() => void act(async () => {
+              const json = unwrap(await desktop().importComfyWorkflow())
+              if (json !== null) comfy.setValue('workflows', [{ id: localWorkflows[0]?.id ?? crypto.randomUUID(), name: localWorkflows[0]?.name ?? 'H3 全能参考', kind: 'video', purpose: 'video', enabled: true, workflow: json }])
+            })}>{localWorkflows.length ? '更换 API 工作流' : '导入 API 工作流 JSON'}</Button>
+          </div></div>
+          <p className="muted">下载加速版后，在 ComfyUI 中打开并配置工作流，导出 API 格式的 JSON，再回到这里导入。</p>{localWorkflows.map((workflow, index) => <div className="initialization-local-workflow" key={workflow.id}><label htmlFor={`setup-workflow-${index}`}>工作流名称<Input id={`setup-workflow-${index}`} {...comfy.register(`workflows.${index}.name`)} /></label><span className="muted">用途：视频 · H3 全能参考 · 已启用</span><p>API 工作流 JSON 已导入</p></div>)}
           <p className="muted">下一步将校验 HTTP、进度连接和工作流节点，不会生成视频。</p></div>)}
       {step === 2 && <div className="initialization-form"><label className="check-field"><CheckboxField checked={mcp} onChange={(event) => setMcp(event.target.checked)} /><strong>开启 MCP，让 Codex 连接工作台</strong></label><p className="muted">仅授权默认项目，默认只读。外部工具可以读取素材和视频草稿。</p>
         {mcp && <div className="initialization-inset">

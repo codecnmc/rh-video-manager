@@ -69,7 +69,8 @@ export function registerWorkbench(workspace: WorkspaceService, previews: Preview
       }
       const initializing = new URL(frame.url).hash === '#initialization'
       const setupChannels = ['initialization:', 'skills:installed', 'window:', 'generation-sources:import-workflow', 'generation-sources:list', 'accounts:list', 'mcp:copy-config', 'mcp:choose-directory', 'mcp:preferences', 'mcp:status']
-      if (initializing && !setupChannels.some((prefix) => channel.startsWith(prefix)) || !initializing && channel.startsWith('initialization:') && channel !== 'initialization:status') return { ok: false, error: '此操作仅限初始化窗口' }
+      const setupExport = channel === 'workflows:export-template' && z.object({ template: z.literal('accelerated') }).safeParse(input).success
+      if (initializing && !setupExport && !setupChannels.some((prefix) => channel.startsWith(prefix)) || !initializing && channel.startsWith('initialization:') && channel !== 'initialization:status') return { ok: false, error: '此操作仅限初始化窗口' }
       try { personalLibrary?.migration?.assertAvailable(); return { ok: true, value: await action(input, window) } }
       catch (error) {
         if (error instanceof z.ZodError) return { ok: false, error: '输入格式不正确，请检查字段内容' }
