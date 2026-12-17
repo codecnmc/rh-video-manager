@@ -32,7 +32,7 @@ function PreferencesForm({ preferences, onDirty, onSaved }: { preferences: AppPr
     <h4>通知与启动</h4>
     <div className="settings-row"><label htmlFor="task-notification">视频任务完成与失败通知</label><CheckboxField id="task-notification" checked={form.watch('taskNotifications')} onChange={(event) => form.setValue('taskNotifications', event.target.checked, { shouldDirty: true })} /></div>
     <div className="settings-row"><label htmlFor="mcp-auto-start">启动时自动开启已配置的 MCP</label><CheckboxField id="mcp-auto-start" checked={form.watch('mcpAutoStart') ?? true} onChange={(event) => form.setValue('mcpAutoStart', event.target.checked, { shouldDirty: true })} /></div>
-    <h4>显示设置</h4><p className="muted">选择左侧常用模块；音色设计与声音克隆在配置对应工作流后显示。管理工具位于标题栏。</p>
+    <h4>显示设置</h4><p className="muted">勾选并保存后，模块会显示在左侧菜单。管理工具位于标题栏。</p>
     <div className="settings-module-options">{sidebarModuleSchema.options.map((id) => <label className="check-field" key={id}><CheckboxField checked={(form.watch('sidebarModules') ?? defaultSidebarModules).includes(id)} onChange={(event) => {
       const current = form.getValues('sidebarModules') ?? defaultSidebarModules
       form.setValue('sidebarModules', event.target.checked ? [...current, id] : current.filter((item) => item !== id), { shouldDirty: true })

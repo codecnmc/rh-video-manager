@@ -11,10 +11,9 @@ import type { Project, Workspace } from '@contracts/workspace'
 import type { VideoDraft } from '@contracts/video'
 import type { PreviewKind, PreviewNotificationTarget, PreviewSnapshot } from '@contracts/preview'
 import { Button } from '@/components/ui/button'
-import { AccountsPanel, PoolStatus, useAccounts } from '@/features/accounts'
+import { AccountsPanel, PoolStatus } from '@/features/accounts'
 import { AnalyticsPanel } from '@/features/analytics'
-import { WorkflowsPanel, VoiceWorkflowPage, useWorkflows } from '@/features/workflows'
-import { voiceWorkflowPurpose } from '@contracts/workflows'
+import { WorkflowsPanel, VoiceWorkflowPage } from '@/features/workflows'
 import { sidebarModuleSchema, type SidebarModule } from '@contracts/settings'
 import { LibraryPanel } from '@/features/assets'
 import { AssetMcpPanel } from '@/features/mcp'
@@ -105,11 +104,7 @@ function WorkbenchContent({ detached }: { detached: boolean }) {
   const ui = useWorkbenchUi()
   const extensions = useExtensions()
   const preferences = usePreferences()
-  const workflows = useWorkflows()
-  const accounts = useAccounts()
   const showModule = (module: SidebarModule) => guideOpen || (preferences.data?.sidebarModules ?? sidebarModuleSchema.options).includes(module)
-  const hasVoiceWorkflow = (purpose: 'voice-design' | 'voice-clone') => workflows.data?.some((workflow) => workflow.enabled && voiceWorkflowPurpose(workflow) === purpose &&
-    (workflow.provider === 'comfyui' || accounts.data?.accounts.some((account) => account.id === workflow.accountId && account.enabled)))
   const [extensionSelection, setExtensionSelection] = useState<{ extensionId: string; pageId: string } | null>(null)
   const [renamingProject, setRenamingProject] = useState<{ id: string; name: string } | null>(null)
   const [notice, setNoticeState] = useState({ message: '', revision: 0 })
@@ -410,7 +405,7 @@ function WorkbenchContent({ detached }: { detached: boolean }) {
         {(extensions.data ?? []).filter((extension) => extension.enabled).flatMap((extension) => (extension.manifest.contributes.pages ?? []).map((page) =>
           <Button variant="unstyled" key={`${extension.id}/${page.id}`} title={`${extension.manifest.displayName} · ${page.title}`} className={`nav-item ${ui.view === 'extension-page' && extensionSelection?.pageId === page.id ? 'active' : ''}`} onClick={() => navigate(() => { setExtensionSelection({ extensionId: extension.id, pageId: page.id }); ui.setView('extension-page') })}><FontAwesomeIcon icon={faPuzzlePiece} /><span>{page.title}</span></Button>))}
         {showModule('voices') && <Button variant="unstyled" title="公共音色库" aria-label="公共音色库" className={`nav-item ${ui.view === 'voices' ? 'active' : ''}`} onClick={() => navigate(() => ui.setView('voices'))}><FontAwesomeIcon icon={faMicrophone} /><span>公共音色库</span></Button>}
-        {(['voice-design', 'voice-clone'] as const).filter((purpose) => showModule(purpose) && hasVoiceWorkflow(purpose)).map((purpose) => <Button key={purpose} variant="unstyled" title={headings[purpose]} aria-label={headings[purpose]} className={`nav-item ${ui.view === purpose ? 'active' : ''}`} onClick={() => navigate(() => ui.setView(purpose))}><FontAwesomeIcon icon={faMicrophone} /><span>{headings[purpose]}</span></Button>)}
+        {(['voice-design', 'voice-clone'] as const).filter(showModule).map((purpose) => <Button key={purpose} variant="unstyled" title={headings[purpose]} aria-label={headings[purpose]} className={`nav-item ${ui.view === purpose ? 'active' : ''}`} onClick={() => navigate(() => ui.setView(purpose))}><FontAwesomeIcon icon={faMicrophone} /><span>{headings[purpose]}</span></Button>)}
       </div>
       <div className="sidebar-bottom">
         <Button data-guide-target="tasks" variant="unstyled" title="任务队列" aria-label="任务队列" className={`nav-item ${ui.view === 'tasks' ? 'active' : ''}`} onClick={() => navigate(() => ui.setView('tasks'))}><FontAwesomeIcon icon={faListCheck} /><span>任务队列</span><span className="nav-count">{previews.data ? allTasks.length : '未读取'}</span></Button>
