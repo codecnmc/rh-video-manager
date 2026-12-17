@@ -5,7 +5,8 @@ import { appPreferencesSchema, settingsDirectorySchema } from '../../shared/cont
 import type { ScriptLibraryService } from '../modules/scripts'
 import type { SettingsService } from '../modules/settings'
 import type { DesktopHandle } from './handle'
-import { checkReleaseUpdate, releasesUrl } from '../modules/updates'
+import { checkDesktopRelease, prepareDesktopRelease, restartForUpdate } from '../bootstrap/release-update'
+import { releasesUrl } from '../modules/updates'
 
 const backupLimit = 8 * 1024 * 1024
 
@@ -17,7 +18,12 @@ export function registerPersonalLibrary(handle: DesktopHandle, library: ScriptLi
   handle('settings:preferences', async () => settings.preferences())
   handle('settings:save-preferences', async (input) => settings.save(appPreferencesSchema.partial().parse(input)))
   handle('settings:information', async () => settings.information())
-  handle('updates:check', async () => checkReleaseUpdate(app.getVersion()))
+  handle('updates:check', checkDesktopRelease)
+  handle('updates:prepare', prepareDesktopRelease)
+  handle('updates:restart', async () => {
+    settings.assertCanRestartForStorage()
+    restartForUpdate()
+  })
   handle('updates:open-releases', async () => { await shell.openExternal(releasesUrl) })
   handle('settings:open-directory', async (input) => settings.openDirectory(settingsDirectorySchema.parse(input)))
   handle('settings:choose-media-directory', async (_input, window) => {

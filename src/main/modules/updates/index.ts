@@ -3,7 +3,11 @@ import type { ReleaseUpdate } from '../../../shared/contracts/updates'
 
 export const releasesUrl = 'https://github.com/codecnmc/rh-video-manager/releases'
 const latestUrl = 'https://api.github.com/repos/codecnmc/rh-video-manager/releases/latest'
-const releaseSchema = z.object({ tag_name: z.string().max(100), draft: z.literal(false), prerelease: z.literal(false) })
+const releaseSchema = z.object({
+  tag_name: z.string().max(100), draft: z.literal(false), prerelease: z.literal(false),
+  body: z.string().nullish(),
+  assets: z.array(z.object({ name: z.string(), size: z.number().int().positive(), digest: z.string().nullish() })).default([])
+})
 
 function versionParts(version: string): bigint[] {
   const match = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\+[0-9A-Za-z.-]+)?$/.exec(version)
@@ -11,7 +15,11 @@ function versionParts(version: string): bigint[] {
   return match.slice(1, 4).map((part) => BigInt(part))
 }
 
-export async function checkReleaseUpdate(currentVersion: string, request: typeof fetch = fetch): Promise<ReleaseUpdate> {
+export async function checkReleaseUpdate(currentVersion: string, request: typeof fetch = fetch, base?: string): Promise<ReleaseUpdate> {
+  return (await resolveRelease(currentVersion, request, base)).info
+}
+
+export async function resolveRelease(currentVersion: string, request: typeof fetch, base?: string) {
   let response: Response
   try {
     response = await request(latestUrl, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'rh-video-manager' },
@@ -42,5 +50,16 @@ export async function checkReleaseUpdate(currentVersion: string, request: typeof
   const current = versionParts(currentVersion)
   const latest = versionParts(release.tag_name)
   const difference = latest.findIndex((part, index) => part !== current[index])
-  return { currentVersion, latestVersion: release.tag_name, available: difference >= 0 && latest[difference] > current[difference] }
+  const available = difference >= 0 && latest[difference] > current[difference]
+  const version = latest.join('.')
+  const full = release.assets.find(asset => asset.name === 'rh-video-manager-' + version + '-win-x64.zip')
+  const patch = available && base && release.tag_name === 'v' + version
+    ? release.assets.find(asset => asset.name === 'update-' + version + '-' + base + '.zip'
+      && /^sha256:[a-f0-9]{64}$/.test(asset.digest ?? '') && asset.size <= 256 * 1024 ** 2 && (!full || asset.size < full.size))
+    : undefined
+  const info: ReleaseUpdate = {
+    currentVersion, latestVersion: release.tag_name, available, notes: release.body?.trim() ?? '',
+    size: patch?.size ?? full?.size ?? null, incremental: Boolean(patch)
+  }
+  return { info, patch }
 }

@@ -40,6 +40,8 @@ const api: DesktopApi = {
     return () => ipcRenderer.removeListener('window:close-prompt', handler)
   },
   checkReleaseUpdate: () => ipcRenderer.invoke('updates:check'),
+  prepareReleaseUpdate: (version) => ipcRenderer.invoke('updates:prepare', version),
+  restartForUpdate: () => ipcRenderer.invoke('updates:restart'),
   openReleaseDownloads: () => ipcRenderer.invoke('updates:open-releases'),
   workbenchWindowContext: () => ipcRenderer.invoke('workbench:window-context'),
   openWorkbenchWindow: (input) => ipcRenderer.invoke('workbench:open-window', input),

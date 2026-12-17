@@ -17,6 +17,8 @@ asarUnpack:
   - out/main/**
 beforePack: scripts/media-engine/before-pack.cjs
 extraResources:
+  - from: resources/apply-update.ps1
+    to: apply-update.ps1
   - from: resources/initialization
     to: initialization
     filter:

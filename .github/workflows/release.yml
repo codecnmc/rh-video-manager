@@ -81,8 +81,19 @@ jobs:
           $pattern = '(?ms)^## ' + [regex]::Escape($version) + ' · [^\r\n]+\r?\n(.*?)(?=^## |\z)'
           $entry = [regex]::Match($changelog, $pattern)
           if (!$entry.Success) { throw 'Missing detailed changelog for release version' }
+          $patch = @(Get-ChildItem "release/update-$version-*.zip")
+          if ($patch.Count -ne 1) { throw 'Expected one incremental ZIP' }
+          $full = Get-Item "release/rh-video-manager-$version-win-x64.zip"
+          $sizes = '本次构建实测：完整包 {0:F2} MiB，程序增量包 {1:F2} MiB。后续版本以更新弹窗显示为准。' -f ($full.Length / 1MB), ($patch[0].Length / 1MB)
+          $contents = [IO.Compression.ZipFile]::OpenRead($patch[0].FullName)
+          try {
+            $names = $contents.Entries.FullName -replace '\\','/'
+            foreach ($file in @('羊驼AI影视.exe', 'resources/app.asar', 'resources/app.asar.unpacked/out/main/index.js')) {
+              if ($names -cnotcontains $file) { throw "Missing update file: $file" }
+            }
+          } finally { $contents.Dispose() }
           $notice = 'Windows x64 ZIP，无需安装。完整解压后运行，不要只复制 EXE。未签名，使用前请核对 SHA-256。内置 FFmpeg 及静态依赖的许可说明见 resources/notices/media-engine.md；分发者须落实完整对应源码等许可证义务。'
-          ($entry.Groups[1].Value.Trim() + "`n`n" + $notice) | Set-Content release/release-notes.md -Encoding utf8
+          ($entry.Groups[1].Value.Trim() + "`n`n" + $sizes + "`n`n" + $notice) | Set-Content release/release-notes.md -Encoding utf8
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
@@ -91,6 +102,7 @@ jobs:
           path: |
             release/rh-video-manager-*-win-x64.zip
             release/rh-video-manager-*-win-x64.zip.sha256
+            release/update-*.zip
             release/release-notes.md
           if-no-files-found: error
           retention-days: 14
@@ -126,5 +138,8 @@ jobs:
           else
             gh release create "$RELEASE_TAG" --verify-tag --draft --title "羊驼AI影视 $RELEASE_TAG" --notes-file artifacts/release-notes.md
           fi
-          gh release upload "$RELEASE_TAG" "artifacts/$ZIP" "artifacts/$ZIP.sha256" --clobber
+          updates=(artifacts/update-*.zip)
+          test "${#updates[@]}" = 1
+          test -s "${updates[0]}"
+          gh release upload "$RELEASE_TAG" "artifacts/$ZIP" "artifacts/$ZIP.sha256" "${updates[0]}" --clobber
           gh release edit "$RELEASE_TAG" --draft=false --latest --notes-file artifacts/release-notes.md
