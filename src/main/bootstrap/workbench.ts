@@ -13,7 +13,7 @@ import { WindowClosePrompts } from './window-close-prompts'
 import { isLocalDialog, showLocalDialog } from './local-dialog'
 import { join } from 'node:path'
 import { mkdirSync } from 'node:fs'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { SqliteWorkspaceRepository, WorkbenchDatabase } from '../infrastructure/database/workspace-repository'
 import { SqliteProjectRepository } from '../infrastructure/database/project-repository'
 import { SqliteScriptRepository } from '../infrastructure/database/script-repository'
@@ -245,6 +245,22 @@ export async function initializeWorkbench(): Promise<boolean> {
     return { ...selected.source, workflow: selected.workflow.workflow, enabled: selected.source.enabled && selected.workflow.enabled }
   })
   generation = new GenerationService(new SqliteGenerationRepository(database.connection, samplingFiles), {
+    videoRoutes() {
+      const enabled = accounts.list().accounts.filter((account) => account.enabled)
+      const rh = workflows.list().flatMap((workflow) => {
+        const account = enabled.find((item) => item.id === workflow.accountId)
+        if (!account || workflow.provider === 'comfyui' || !workflow.enabled || (workflow.kind ?? 'video') !== 'video') return []
+        return [{ id: workflow.id, provider: 'rh' as const, accountId: account.id,
+          name: ['RH', account.name, workflow.name].join(' · '), version: account.id + '/' + workflow.workflowId }]
+      })
+      const local = sources.list().sources.filter((source) => source.enabled).flatMap((source) =>
+        (source.workflows ?? []).filter((workflow) => workflow.enabled && workflow.kind === 'video').map((workflow) => ({
+          id: workflow.id, provider: 'comfyui' as const, accountId: source.id,
+          name: ['ComfyUI', source.name, workflow.name].join(' · '),
+          version: createHash('sha256').update(JSON.stringify([source.id, source.address, workflow.workflow])).digest('hex')
+        })))
+      return [...rh, ...local]
+    },
     routes() {
       return accounts.list().accounts.filter((account) => account.enabled).flatMap((account) => {
         const owned = workflows.list().filter((workflow) => workflow.accountId === account.id && workflow.enabled && (workflow.kind ?? 'video') === 'video')
@@ -367,7 +383,7 @@ export async function initializeWorkbench(): Promise<boolean> {
     settings.save({ mcpName: `video_workspace_test_${testProfile}` })
   }
   const mcp = new AssetMcpServer(library, testProfile ? 15189 : undefined, async () => (await workspace.load()).projects.map(({ id, name }) => ({ id, name })),
-    new WorkspaceDraftService(workspace, references), new SqliteMcpTokenStore(database.connection), personalLibrary, assembly, new FfmpegMediaInspector(mediaEngine), generation, imageGeneration, voices)
+    new WorkspaceDraftService(workspace, references), new SqliteMcpTokenStore(database.connection), personalLibrary, assembly, new FfmpegMediaInspector(mediaEngine), generation, imageGeneration, voices, generation)
   const extensionDirectory = join(app.getPath('userData'), 'extensions')
   const extensions = new ExtensionService(new SqliteExtensionRepository(database.connection), new ManagedExtensionPackages(extensionDirectory),
     new UtilityExtensionHost(extensionHostEntry(app.isPackaged, process.resourcesPath, __dirname), extensionDirectory), new SafeStorageExtensionVault())

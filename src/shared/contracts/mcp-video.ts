@@ -2,6 +2,21 @@ import { z } from 'zod'
 import { videoDraftSchema } from './video'
 
 export const mcpDraftScopeSchema = z.object({ projectId: z.string().uuid() })
+export const mcpVideoBatchSchema = mcpDraftScopeSchema.extend({
+  expectedRevision: z.number().int().nonnegative(),
+  items: z.array(z.strictObject({
+    requestId: z.string().uuid(), draftId: z.string().uuid(),
+    provider: z.enum(['auto', 'rh', 'comfyui']).default('auto'),
+    workflowConfigId: z.string().uuid().optional()
+  })).min(1).max(100)
+})
+export type McpVideoBatch = z.infer<typeof mcpVideoBatchSchema>
+export const videoAuditSchema = z.object({
+  grantId: z.string().uuid(), limit: z.number().int().positive(), revision: z.number().int().nonnegative(),
+  provider: z.enum(['auto', 'rh', 'comfyui']), requestedWorkflow: z.string().uuid().optional(),
+  workflowVersion: z.string().min(1)
+})
+export type VideoAudit = z.infer<typeof videoAuditSchema>
 export const mcpSaveVideoGroupSchema = mcpDraftScopeSchema.extend({
   expectedRevision: z.number().int().nonnegative(),
   id: z.string().uuid().nullable(),

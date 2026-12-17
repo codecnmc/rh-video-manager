@@ -8,10 +8,41 @@ import type { PreviewService } from './preview-service'
 import { consumptionFilterSchema, taskConsumptionSchema, type ConsumptionFilter, type ConsumptionLedger } from '../../../../shared/contracts/consumption'
 import { sumDecimals } from '../../accounts'
 import { mergeTaskConsumption } from '../domain/task-consumption'
+import { VideoSubmissionGrant } from './video-submission-grant'
 
 const terminal = (task: PreviewSnapshot) => Boolean(task.manualCancellationConfirmedAt) || task.remoteStatus === 'success' || task.remoteStatus === 'failed' || task.remoteStatus === 'cancelled'
 
 export class GenerationService {
+  private readonly videoChecks = new Map<string, () => void>()
+
+  createVideoGrant(id: string, limit: number, workflowIds: string[]) {
+    return new VideoSubmissionGrant(id, limit, workflowIds, this.context, (key) => this.findJob(key),
+      () => {
+        const loads = new Map<string, number>()
+        for (const { preview } of this.repository.list()) {
+          if (!terminal(preview) && !preview.localReservationReleasedAt) {
+            loads.set(preview.accountId, (loads.get(preview.accountId) ?? 0) + 1)
+          }
+        }
+        return loads
+      },
+      (grantId) => {
+        for (const key of this.videoChecks.keys()) {
+          const job = this.findJob(key)
+          if (job?.videoAudit?.grantId !== grantId) continue
+          this.videoChecks.delete(key)
+          if (job.phase === 'waiting') this.updateWaiting(job, true, '视频授权已结束，请取消等待并重新授权')
+        }
+      },
+      (input, audit, check) => this.prepareSubmission(input, true, { audit, check }))
+  }
+
+  private checkVideoGrant(job: GenerationRecord) {
+    if (!job.videoAudit) return
+    const check = this.videoChecks.get(job.id)
+    if (!check) throw new Error('视频授权已失效，请取消等待任务并重新授权')
+    check()
+  }
   private readonly busyAccounts = new Set<string>()
   private readonly busyDrafts = new Set<string>()
   private readonly refreshingResults = new Set<string>()
@@ -402,7 +433,7 @@ export class GenerationService {
     for (const job of this.repository.list()) {
       if (job.phase === 'waiting') {
         // 上次会话的付费授权不触发开机自动提交。
-        if (job.preview.localQueue) this.updateWaiting(job, true)
+        if (job.preview.localQueue) this.updateWaiting(job, true, job.videoAudit ? '视频授权已结束，请取消等待并重新授权' : '')
         continue
       }
       job.preview.requestedDuration ??= job.draft.duration
@@ -488,7 +519,7 @@ export class GenerationService {
 
   private updateWaiting(job: GenerationRecord, paused: boolean, notice = '') {
     job.preview.localQueue!.paused = paused
-    job.preview.stage = paused ? '本地排队已暂停' : '本地排队中，等待 RunningHub 空位'
+    job.preview.stage = paused ? '本地排队已暂停' : job.preview.provider === 'comfyui' ? '本地排队中，等待提交到 ComfyUI' : '本地排队中，等待 RunningHub 空位'
     job.preview.connection = 'disconnected'
     job.preview.notice = notice
     this.publish(job)
@@ -500,12 +531,14 @@ export class GenerationService {
     const state = job?.preview.localQueue
     if (!job || job.phase !== 'waiting' || !state) throw new Error('任务已离开本地队列，请刷新后核对')
     if (action === 'cancel') {
+      this.videoChecks.delete(job.id)
       job.phase = 'rejected'
       delete job.queuedInput
       job.preview = { ...job.preview, localQueue: undefined, remoteStatus: 'cancelled', connection: 'completed', stage: '已取消本地等待，未提交生成', notice: '' }
       this.publish(job)
       return
     }
+    if (action === 'resume') this.checkVideoGrant(job)
     const queue = this.waiting(job.preview.accountId)
     if (action === 'first') state.order = queue[0].preview.localQueue!.order - 1
     if (action === 'last') state.order = queue[queue.length - 1].preview.localQueue!.order + 1
@@ -525,7 +558,7 @@ export class GenerationService {
       this.wakeQueue(10000)
       for (const id of accounts) void this.dispatchNext(id).catch(() => {
         // 数据库异常时不绕过落库保护，保留上次持久化的状态。
-        console.error('RunningHub 本地队列处理失败，请核对任务记录')
+        console.error('视频本地队列处理失败，请核对任务记录')
       })
     }, delay)
     this.queueTimer.unref()
@@ -540,6 +573,11 @@ export class GenerationService {
       // 查询期间允许暂停、撤销和插队，领取前重新读取队首。
       const job = this.waiting(accountId).find((item) => !item.preview.localQueue?.paused)
       if (!job || !job.queuedInput) return
+      try { this.checkVideoGrant(job) } catch {
+        this.videoChecks.delete(job.id)
+        this.updateWaiting(job, true, '视频提交授权已失效或工作流已变更，请取消等待并重新授权')
+        return
+      }
       const input = job.queuedInput
       if (!capacity || capacity.limit <= 0) {
         this.updateWaiting(job, true, '无法确认账号并发权限，请检查账号后手动继续')
@@ -564,6 +602,7 @@ export class GenerationService {
         if (job.phase !== 'preparing') throw error
         this.fail(job, error)
       } finally {
+        if (!job.preview.localQueue) this.videoChecks.delete(job.id)
         this.busyAccounts.delete(accountId)
         this.busyDrafts.delete(input.draftId)
         this.wakeQueue()
@@ -632,7 +671,8 @@ export class GenerationService {
     return this.prepareSubmission(input, false)
   }
 
-  private async prepareSubmission(input: SubmitGeneration, waitForSlot: boolean): Promise<PreviewSnapshot> {
+  private async prepareSubmission(input: SubmitGeneration, waitForSlot: boolean,
+    grant?: { audit: NonNullable<GenerationRecord['videoAudit']>; check: (assetIds: string[]) => void }): Promise<PreviewSnapshot> {
     input = submitGenerationSchema.parse(input)
     if (this.stopped || this.exiting) throw new Error('应用正在退出，不能提交')
     const existing = this.findJob(input.requestId)
@@ -643,7 +683,7 @@ export class GenerationService {
     const workflow = this.context.workflow(input.workflowConfigId)
     if (workflow.accountId !== input.expectedAccountId || workflow.workflowId !== input.expectedWorkflowId) throw new Error('工作流归属或线上 ID 已变化，请重新选择并确认')
     const rh = workflow.provider !== 'comfyui'
-    const defer = rh && input.queueWhenBusy && (waitForSlot || this.busyAccounts.has(workflow.accountId) ||
+    const defer = Boolean(grant) || rh && input.queueWhenBusy && (waitForSlot || this.busyAccounts.has(workflow.accountId) ||
       this.waiting(workflow.accountId).some((job) => !job.preview.localQueue?.paused))
     if (rh && !defer && this.busyAccounts.has(workflow.accountId)) throw new Error('该账号正在准备另一笔提交，请稍后再试')
     if (this.busyDrafts.has(input.draftId)) throw new Error('该草稿已有未完成的提交，请稍候')
@@ -663,7 +703,13 @@ export class GenerationService {
       if (!media.some((item) => item.reference.kind !== 'audio')) throw new Error('全能参考生成至少需要一张图片或一段视频')
       if (draft.instanceMode === 'auto') draft.instance = draft.duration <= 5 && media.filter((item) => item.reference.kind === 'image').length <= 3 ? 'default' : 'plus'
       if (this.exiting || this.stopped) throw new Error('应用正在退出，不能提交')
+      const assetIds = media.map(({ reference }) => reference.assetId)
+      if (grant) {
+        grant.check(assetIds)
+        if (this.snapshotPaused || this.findJob(input.requestId)) throw new Error('当前无法入队，请核对任务记录')
+      }
       job = { id: input.requestId, phase: 'preparing', createdAt: new Date().toISOString(), draft,
+        ...(grant ? { videoAudit: grant.audit } : {}),
         references: media.map((item) => item.reference), previewDefinition: null,
         ...(replacements.size ? { replacedTaskIds: [...replacements], regenerationConfirmedAt: new Date().toISOString() } : {}),
         preview: { id: input.requestId, taskId: '', workflowId: workflow.workflowId, workflowConfigId: input.workflowConfigId, accountId: workflow.accountId,
@@ -672,6 +718,7 @@ export class GenerationService {
           requestedDuration: draft.duration,
           capabilities: { status: 'checking', sampling: null, draft: null, final: null, unclassifiedOutputs: 0 },
           step: 0, total: 0, samplingStep: 0, samplingTotal: 0, sampling: null, draft: null, final: null, notice: '', cancelState: 'none' } }
+      if (grant) this.videoChecks.set(job.id, () => grant.check(assetIds))
       if (defer) return this.enqueue(job, input)
       // 在任何网络等待前落库；同草稿双击、跨窗口提交和重启不能丢掉占用记录。
       this.publish(job)
@@ -704,6 +751,7 @@ export class GenerationService {
       job.previewDefinition = plan.previewDefinition
       const uploaded: { reference: typeof media[number]['reference']; filename: string }[] = []
       for (const item of media) {
+        this.checkVideoGrant(job)
         if (this.stopped || this.exiting) throw new Error('应用退出，素材上传中断，未提交生成')
         job.preview.stage = `上传参考素材 ${uploaded.length + 1}/${media.length}`
         this.publish(job)
@@ -716,6 +764,7 @@ export class GenerationService {
       if (latestBlocked) throw new Error(`上传期间账号容量已变化，未发起生成：${latestBlocked}`)
       if (this.stopped || this.exiting) throw new Error('应用退出，未提交生成')
       this.context.resolveTarget?.(draft.resolution, input.target ?? draft.generationTarget, input.routingRevision)
+      this.checkVideoGrant(job)
       delete job.queuedInput
       job.phase = 'submitting'
       job.preview.submittedAt = new Date().toISOString()

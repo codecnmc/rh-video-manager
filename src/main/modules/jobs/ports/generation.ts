@@ -6,6 +6,7 @@ import type { TaskConsumption } from '../../../../shared/contracts/consumption'
 export class GenerationRejectedError extends Error {}
 
 export interface GenerationRecord {
+  videoAudit?: import('../../../../shared/contracts/mcp-video').VideoAudit
   id: string
   queuedInput?: import('../../../../shared/contracts/generation').SubmitGeneration
   phase: 'waiting' | 'preparing' | 'submitting' | 'accepted' | 'uncertain' | 'rejected'
@@ -51,6 +52,7 @@ export interface GenerationGateway {
 }
 
 export interface GenerationContext {
+  videoRoutes?(): { id: string; accountId: string; name: string; provider: 'rh' | 'comfyui'; version: string }[]
   routes?(): { configId: string; accountId: string; workflowId: string }[]
   draft(projectId: string, draftId: string, expectedRevision: number): Promise<VideoDraft>
   references(draftId: string, projectId: string): GenerationMedia[]

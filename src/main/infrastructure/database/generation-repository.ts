@@ -1,12 +1,14 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { submitGenerationSchema } from '../../../shared/contracts/generation'
+import { videoAuditSchema } from '../../../shared/contracts/mcp-video'
 import { videoDraftSchema } from '../../../shared/contracts/video'
 import { previewSnapshotSchema } from '../../../shared/contracts/preview'
 import type { GenerationRecord, GenerationRepository } from '../../modules/jobs'
 import type { PreviewMedia } from '../../../shared/contracts/preview'
 
 const recordSchema = z.object({
+  videoAudit: videoAuditSchema.optional(),
   id: z.string().uuid(), queuedInput: submitGenerationSchema.optional(), phase: z.enum(['waiting', 'preparing', 'submitting', 'accepted', 'uncertain', 'rejected']),
   createdAt: z.string().datetime(), draft: videoDraftSchema, preview: previewSnapshotSchema,
   previewDefinition: z.string().max(2 * 1024 * 1024).nullable(),

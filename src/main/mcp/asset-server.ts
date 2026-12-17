@@ -1,7 +1,7 @@
 import { publicVoiceTag } from '../../shared/contracts/voices'
 import type { VoiceService } from '../modules/voices'
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http'
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { realpath, stat } from 'node:fs/promises'
 import { isAbsolute, relative, sep } from 'node:path'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -11,7 +11,7 @@ import { importAssetsSchema, savePromptAssetSchema, updateAssetSchema, replaceAs
 import { defaultMcpName, mcpNameSchema, assetMcpTokenSchema, startAssetMcpSchema, type AssetMcpStatus, type StartAssetMcp } from '../../shared/contracts/mcp'
 import type { LibraryService } from '../modules/assets'
 import type { WorkspaceDraftService } from '../application/workspace-draft-service'
-import { mcpDraftScopeSchema, mcpSaveDraftSchema, mcpReferenceScopeSchema, mcpSaveVideoGroupSchema } from '../../shared/contracts/mcp-video'
+import { mcpDraftScopeSchema, mcpSaveDraftSchema, mcpReferenceScopeSchema, mcpSaveVideoGroupSchema, mcpVideoBatchSchema } from '../../shared/contracts/mcp-video'
 import { saveLibraryDocumentSchema } from '../../shared/contracts/script-library'
 import type { ScriptLibraryService } from '../modules/scripts'
 import type { AssemblyService } from '../modules/assembly'
@@ -35,6 +35,7 @@ export interface AssetMcpTokenStore {
 }
 
 export class AssetMcpServer {
+  private videoGrant?: ReturnType<GenerationService['createVideoGrant']>
   private server: Server | null = null
   private token = ''
   private rememberedToken = ''
@@ -52,8 +53,12 @@ export class AssetMcpServer {
     private readonly assembly?: AssemblyService,
     private readonly mediaInspector?: MediaInspector,
     private readonly continuity?: Pick<GenerationService, 'continuityReferences' | 'prepareContinuityReference'>,
-    private readonly images?: Pick<ImageGenerationService, 'boards' | 'board' | 'nodes' | 'createBoard' | 'createNode' | 'diagnoseNode' | 'startOutputRecovery' | 'protocols' | 'submitFromMcp'>, private readonly voices?: VoiceService) {}
-  status(): AssetMcpStatus { return { ...this.state, ...(this.startupError ? { startupError: this.startupError } : {}) } }
+    private readonly images?: Pick<ImageGenerationService, 'boards' | 'board' | 'nodes' | 'createBoard' | 'createNode' | 'diagnoseNode' | 'startOutputRecovery' | 'protocols' | 'submitFromMcp'>, private readonly voices?: VoiceService,
+    private readonly videos?: Pick<GenerationService, 'createVideoGrant'>) {}
+  status(): AssetMcpStatus {
+    return { ...this.state, ...(this.videoGrant ? { videoSubmission: this.videoGrant.status() } : {}),
+      ...(this.startupError ? { startupError: this.startupError } : {}) }
+  }
   reportStartupFailure(): void { this.startupError = 'MCP 自动开启失败，请检查授权项目、素材目录和固定端口后手动开启' }
   async start(raw: StartAssetMcp, importDirectory: string): Promise<AssetMcpStatus> {
     const input = startAssetMcpSchema.parse(raw)
@@ -63,6 +68,8 @@ export class AssetMcpServer {
     if (input.publicVoicesEnabled && !this.voices) throw new Error('公共音色库 MCP 尚未配置')
     if (input.assemblyEnabled && !this.assembly) throw new Error('排片剪辑库 MCP 尚未配置')
     if (input.imageGenerationEnabled && !this.images) throw new Error('素材生成 MCP 尚未配置')
+    const grant = input.videoSubmission && this.videos?.createVideoGrant(randomUUID(), input.videoSubmission.limit, input.videoSubmission.workflowIds)
+    if (input.videoSubmission && !grant) throw new Error('视频提交服务不可用')
     this.starting = true
     const generation = this.generation
     try {
@@ -98,6 +105,7 @@ export class AssetMcpServer {
       this.rememberedToken = token
       this.startupError = ''
       this.server = server
+      this.videoGrant = grant
       this.generation += 1
       this.token = token
       this.writes.clear()
@@ -110,6 +118,8 @@ export class AssetMcpServer {
     } finally { this.starting = false }
   }
   stop(): void {
+    const grant = this.videoGrant
+    this.videoGrant = undefined
     this.generation += 1
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
@@ -119,6 +129,7 @@ export class AssetMcpServer {
     this.server?.closeAllConnections()
     this.server?.close()
     this.server = null
+    grant?.revoke()
   }
   configuration(name = defaultMcpName): string {
     if (!this.state.enabled) throw new Error('请先开启 MCP')
@@ -223,6 +234,37 @@ export class AssetMcpServer {
       if (generation !== this.generation) throw new Error('会话已变更')
     }
     const scripts = this.scripts
+    const grant = this.videoGrant
+    if (session.writeEnabled && grant) {
+      server.registerTool('video_generation_options', {
+        description: '查询本次预授权的视频工作流和剩余提交条数。每段成功入队占一条，关闭连接或到期后待提交任务暂停。',
+        inputSchema: {}
+      }, async () => safe(async () => grant.options())())
+      server.registerTool('video_generation_submit', {
+        description: '仅在用户明确要求生成视频时调用。将同项目已保存草稿按顺序入队，会向所选服务上传参考素材并可能扣费。每项 provider 按用户指示填 rh 或 comfyui，未指定用 auto 按分辨率自动路由。可用授权的 workflowConfigId 固定工作流。每段独立 UUID requestId，响应丢失先查状态，重试复用原 ID 和输入。逐项检查返回值，受理不明禁止换 ID 重提。',
+        inputSchema: mcpVideoBatchSchema.shape, annotations: { destructiveHint: true, idempotentHint: true }
+      }, async (input) => safe(async () => {
+        const batch = mcpVideoBatchSchema.parse(input)
+        await this.targetProject(session, batch.projectId)
+        if (new Set(batch.items.map((item) => item.requestId)).size !== batch.items.length ||
+          new Set(batch.items.map((item) => item.draftId)).size !== batch.items.length) return { error: '批次中请求 ID 或草稿重复' }
+        return grant.submit(batch, (ids) => {
+          authorize()
+          for (const id of ids) {
+            const asset = readableAsset(id)
+            if (asset.projectId !== null && asset.projectId !== batch.projectId) throw new Error('参考素材超出项目范围')
+          }
+        })
+      })())
+      server.registerTool('video_generation_status', {
+        description: '按项目和请求 UUID 查询 MCP 视频任务的本地队列、受理阶段、远端状态及取消状态。',
+        inputSchema: { projectId: z.string().uuid(), requestIds: z.array(z.string().uuid()).min(1).max(100) }
+      }, async ({ projectId, requestIds }) => safe(async () => {
+        await this.targetProject(session, projectId)
+        authorize()
+        return { items: requestIds.map((id) => grant.lookup(projectId, id)) }
+      })())
+    }
     const images = this.images
     if (session.imageGenerationEnabled && images) {
       server.registerTool('image_protocols_list', {
