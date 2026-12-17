@@ -1,4 +1,5 @@
 import { BrowserWindow } from 'electron'
+import { applyWindowIcon } from './window-icon'
 import { icon } from '@fortawesome/fontawesome-svg-core'
 import { faCircleExclamation, faTriangleExclamation } from '@fortawesome/free-solid-svg-icons'
 
@@ -29,6 +30,7 @@ export async function showLocalDialog(options: LocalDialogOptions): Promise<bool
     ...(parent ? { parent, modal: true } : {}),
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true } })
   dialogWindows.add(window)
+  applyWindowIcon(window)
   window.setMenu(null)
   const actionUrl = 'https://workbench-dialog.invalid/'
   let finish: (confirmed: boolean) => void = () => {}

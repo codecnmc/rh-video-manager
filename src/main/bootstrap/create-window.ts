@@ -1,17 +1,13 @@
 import { join } from 'node:path'
-import { app, BrowserWindow, dialog, nativeImage, shell } from 'electron'
+import { app, BrowserWindow, dialog, shell } from 'electron'
 import { pathToFileURL } from 'node:url'
 import { canUseMediaFullscreen } from './fullscreen-permission'
+import { applyWindowIcon } from './window-icon'
 import { showLocalDialog } from './local-dialog'
 
 export async function createWindow(options?: { assembly?: true; workbench?: true; initialization?: true; onCreated?: (window: BrowserWindow) => void }): Promise<BrowserWindow> {
   const rendererUrl = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL
   const developmentUrl = rendererUrl ? new URL(rendererUrl) : undefined
-  const iconDirectory = app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'resources')
-  // 窗口使用显式解码的 PNG；ICO 留给 Windows Shell 的快捷方式与重启属性。
-  const windowIcon = nativeImage.createFromPath(join(iconDirectory, 'alpaca.png'))
-  if (windowIcon.isEmpty()) throw new Error('应用图标加载失败，请检查 alpaca.png 资源是否完整')
-
   if (developmentUrl && (
     developmentUrl.protocol !== 'http:' ||
     !['localhost', '127.0.0.1', '[::1]'].includes(developmentUrl.hostname)
@@ -27,7 +23,6 @@ export async function createWindow(options?: { assembly?: true; workbench?: true
     show: false,
     frame: false,
     title: options?.initialization ? '羊驼AI影视 · 首次初始化' : options?.assembly ? '羊驼AI影视 · 剪辑' : '羊驼AI影视',
-    icon: windowIcon,
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -39,16 +34,7 @@ export async function createWindow(options?: { assembly?: true; workbench?: true
   })
   options?.onCreated?.(window)
   window.setMenu(null)
-  if (process.platform === 'win32') {
-    // Windows Shell 不识别 ASAR 虚拟路径，任务栏重启图标必须是包外实体文件。
-    window.setAppDetails({
-      appId: app.isPackaged ? 'local.ai-video-workbench' : 'local.ai-video-workbench.dev',
-      appIconPath: join(iconDirectory, 'alpaca.ico'),
-      appIconIndex: 0,
-      relaunchCommand: app.isPackaged ? `"${process.execPath}"` : `"${process.execPath}" "${app.getAppPath()}"`,
-      relaunchDisplayName: '羊驼AI影视'
-    })
-  }
+  applyWindowIcon(window)
   const sendWindowState = () => { if (!window.isDestroyed()) window.webContents.send('window:state', window.isMaximized()) }
   window.on('maximize', sendWindowState)
   window.on('unmaximize', sendWindowState)

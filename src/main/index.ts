@@ -8,6 +8,7 @@ import { appendFileSync, mkdirSync, readFileSync } from 'node:fs'
 import { dataProfileDirectory } from './bootstrap/data-profile'
 import { activateDataLocation } from './bootstrap/data-location'
 import { StartupCancelled } from './bootstrap/startup-directory'
+import { appUserModelId } from './bootstrap/window-icon'
 
 let tray: Tray | undefined
 let startupConfigurationError = false
@@ -23,7 +24,7 @@ try {
   startupConfigurationError = true
 }
 app.setName('羊驼AI影视')
-if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? 'local.ai-video-workbench' : 'local.ai-video-workbench.dev')
+if (process.platform === 'win32') app.setAppUserModelId(appUserModelId)
 protocol.registerSchemesAsPrivileged([{ scheme: 'workbench-asset', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } }])
 
 // 同一数据目录只允许一个写入进程，尤其不能在迁移素材时启动第二个旧路径写入者。
