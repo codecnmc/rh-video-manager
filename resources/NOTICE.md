@@ -13,9 +13,7 @@
 
 ## 字幕卡字体
 
-- 新增 Noto Serif CJK SC Regular 与 Noto Sans CJK SC Regular，来源为 notofonts/noto-cjk，固定修订 f8d157532fbfaeda587e826d4cd5b21a49186f7c。
-- 原始 OTF 未修改，许可为 SIL Open Font License 1.1。字体、许可及 SHA-256 清单位于 resources/fonts，并作为独立资源随应用打包。
-- 字幕卡预览与 FFmpeg 导出使用相同本地字体，不依赖系统安装或运行时 CDN。来源及扩展说明见 docs/contracts/assembly-generated-visuals.md。
+- 字幕与文字卡预览、导出使用 Windows 已安装的微软雅黑和宋体。应用不分发系统字体文件。
 
 ## 内置媒体引擎
 

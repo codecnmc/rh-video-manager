@@ -245,7 +245,7 @@ export class FfmpegAssemblyRenderer implements AssemblyRenderer {
         const subtitlePath = join(directory, 'captions.ass')
         await writeFile(subtitlePath, ass, 'utf8')
         finalOutput = join(directory, 'captioned.mp4')
-        await run(this.ffmpeg, ['-v', 'error', '-nostdin', '-y', '-i', output, '-vf', subtitleFilter(subtitlePath, this.fontDirectory),
+        await run(this.ffmpeg, ['-v', 'error', '-nostdin', '-y', '-i', output, '-vf', subtitleFilter(subtitlePath),
           ...encodeVideo, '-c:a', 'copy', '-t', String(cursor), '-movflags', '+faststart', finalOutput], signal,
         '字幕烧录失败，请检查 FFmpeg 是否包含 libass/subtitles 支持，以及本地字体是否可用', progress)
         progress({ seconds: cursor })

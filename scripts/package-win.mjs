@@ -45,8 +45,7 @@ for (const file of ['羊驼AI影视.exe', 'resources/app.asar.unpacked/out/main/
   'resources/LICENSE', 'resources/notices/media-engine.md',
   'resources/media-engine/win32-x64/FFMPEG-LICENSE.txt', 'resources/media-engine/win32-x64/manifest.json',
   'resources/skills/workbench-storyboard/SKILL.md', 'resources/skills/workbench-h3-prompts/SKILL.md',
-  'resources/skills/workbench-editing/SKILL.md', 'resources/skills/workbench-mcp/SKILL.md',
-  'resources/fonts/NotoSansCJKsc-Regular.otf', 'resources/fonts/NotoSerifCJKsc-Regular.otf']) {
+  'resources/skills/workbench-editing/SKILL.md', 'resources/skills/workbench-mcp/SKILL.md']) {
   if (!(await stat(join(unpacked, file))).isFile()) throw new Error(`Missing packaged resource: ${file}`)
 }
 const note = mode === 'release'

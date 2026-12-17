@@ -94,14 +94,14 @@ test('等时替换黑场保留原片区间、音乐、后续时间及输入；�
   assert.throws(() => applyAssemblyEdits(version, [{ kind: 'replace-gap-with-title', beforeClipId: version.clips[1]!.id, visual: visual(), removeCaptionIds: [version.captions![1]!.id] }], randomUUID), /只能移除/)
 })
 
-test('片头主副标题共享留白布局，ASS转义用户文字，本地宋体不回退系统字体', () => {
+test('片头主副标题共享留白布局，ASS转义用户文字，默片使用系统宋体', () => {
   const opening = { ...titlePresets['silent-opening']!.visual, text: 'AV穿越记', subtitle: 'A Silent Dream {test}' }
   const canvas = { width: 1280, height: 720, fit: 'contain' as const }
   const layout = layoutTitle(opening, canvas)
   assert.equal(layout.fits, true)
   assert.ok(layout.height > layout.mainHeight)
   const ass = titleAss(opening, canvas)
-  assert.match(ass, /Noto Serif CJK SC/)
+  assert.match(ass, /SimSun/)
   assert.match(ass, /A Silent Dream \\\{test\\\}/)
   assert.match(ass, /Dialogue: 1/)
 })

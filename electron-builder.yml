@@ -31,10 +31,6 @@ extraResources:
     to: alpaca.ico
   - from: resources/alpaca.png
     to: alpaca.png
-  - from: resources/fonts
-    to: fonts
-    filter:
-      - '**/*'
   - from: resources/skills
     to: skills
     filter:

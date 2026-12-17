@@ -3,7 +3,7 @@ import type { TitleVisual } from './contracts/assembly'
 
 export const defaultFilmMask: FrameMask = { kind: 'rounded', inset: 3, radius: 14, feather: 3, strength: 1 }
 export const titlePresets: Record<string, { label: string; visual: TitleVisual }> = {
-  plain: { label: '素色文字卡', visual: { kind: 'title', text: '', font: 'song', size: 8, foreground: '#ffffff', background: '#000000', surface: 'plain' } },
+  plain: { label: '素色文字卡', visual: { kind: 'title', text: '', font: 'sans', size: 8, foreground: '#ffffff', background: '#000000', surface: 'plain' } },
   'silent-opening': { label: '默片 · 旧纸片头', visual: { kind: 'title', text: '', font: 'song', size: 14, foreground: '#242424', background: '#aaa9a3', surface: 'paper' } },
   'silent-dialogue': { label: '默片 · 黑底宋体插卡', visual: { kind: 'title', text: '', font: 'song', size: 9, foreground: '#f2f2ec', background: '#171717', surface: 'fabric' } }
 }

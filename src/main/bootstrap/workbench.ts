@@ -399,8 +399,8 @@ export async function initializeWorkbench(): Promise<boolean> {
       if (asset.kind !== 'audio' || asset.archived) throw new Error('候选音频不存在或已归档')
     }
   }, randomUUID)
-  const assemblyFontDirectory = join(app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'resources'), 'fonts')
-  registerAssetProtocol(library, samplingFiles, assemblyFontDirectory)
+  const assemblyFontDirectory = join(process.env.SystemRoot ?? 'C:/Windows', 'Fonts')
+  registerAssetProtocol(library, samplingFiles)
   const migration = new MigrationService(new EncryptedMigrationArchive(database.connection, app.getPath('userData'), mediaDirectory), (mode) => {
     const storage = mediaStorage.status()
     if (storage.pendingDirectory || storage.cleanupDirectory) throw new Error('素材位置正在迁移或清理，请完成后再迁移数据')

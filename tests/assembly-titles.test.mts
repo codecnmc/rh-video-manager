@@ -97,7 +97,7 @@ test('画布适配与文字分行共用参数，ASS居中宋体，拒绝超量�
   const visual = { ...defaultTitleVisual, text: '皇上有旨，请大将军\n去御书房商议军事。' }
   const layout = layoutTitle(visual, canvas)
   assert.equal(layout.fits, true)
-  assert.match(titleAss(visual, canvas), /Style: Default,Noto Serif CJK SC/)
+  assert.match(titleAss(visual, canvas), /Style: Default,Microsoft YaHei/)
   assert.match(titleAss(visual, canvas), /去御书房商议军事。/)
   assert.match(subtitleFilter('D:\\temp\\title.ass'), /D\\:/)
   const title = card()

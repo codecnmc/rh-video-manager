@@ -185,8 +185,8 @@
 .assembly-quick-results > button { white-space: normal; overflow-wrap: anywhere; justify-content: flex-start; text-align: left; }
 .assembly-output-frame { position: relative; flex: none; overflow: hidden; background: #000; display: grid; place-items: center; }
 .assembly-output-frame video { inset: 0; }
-@font-face { font-family: 'Noto Serif CJK SC'; src: url('../../../../../resources/fonts/NotoSerifCJKsc-Regular.otf') format('opentype'); font-style: normal; font-weight: 400; font-display: block; }
-@font-face { font-family: 'Noto Sans CJK SC'; src: url('../../../../../resources/fonts/NotoSansCJKsc-Regular.otf') format('opentype'); font-style: normal; font-weight: 400; font-display: block; }
+@font-face { font-family: 'SimSun'; src: local('SimSun'), local('宋体'); font-style: normal; font-weight: 400; font-display: block; }
+@font-face { font-family: 'Microsoft YaHei'; src: local('Microsoft YaHei'), local('微软雅黑'); font-style: normal; font-weight: 400; font-display: block; }
 .assembly-video-layer { position: absolute; inset: 0; overflow: hidden; pointer-events: none; background: #000; }
 .assembly-raster-error { position: absolute; z-index: 4; inset: 40% 5% auto; text-align: center; color: #fff; background: #a11624; font-size: 14px; }
 .assembly-raster { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
