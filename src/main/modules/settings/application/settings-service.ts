@@ -24,6 +24,7 @@ export class SettingsService {
   async information() { return { ...await this.environment.information(), ...(this.mediaStorage ? { mediaStorage: this.mediaStorage.status() } : {}) } }
   planMediaStorage(parent: string) { return this.storage().plan(parent) }
   cancelMediaStorage() { return this.storage().cancel() }
+  assertCanRestartForUpdate(): void { this.storage().assertCanRestart(false) }
   assertCanRestartForStorage(): void { this.storage().assertCanRestart() }
   private storage(): MediaStorageService {
     if (!this.mediaStorage) throw new Error('素材存储设置尚未配置')

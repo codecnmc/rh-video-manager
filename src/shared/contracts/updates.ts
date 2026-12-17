@@ -15,4 +15,5 @@ export interface ReleaseUpdate {
   notes: string
   size: number | null
   incremental: boolean
+  installable: boolean
 }

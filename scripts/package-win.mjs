@@ -38,6 +38,7 @@ const { extractFile } = libraryRequire('@electron/asar')
 const metadata = JSON.parse(extractFile(join(unpacked, 'resources/app.asar'), 'package.json').toString('utf8'))
 if (metadata.workbenchDataProfile !== profile) throw new Error('Packaged data profile mismatch')
 for (const file of ['羊驼AI影视.exe', 'resources/app.asar.unpacked/out/main/extension-host.js',
+  'resources/app.asar.unpacked/out/main/WorkbenchUpdater.exe',
   'resources/alpaca.ico', 'resources/alpaca.png',
   'resources/initialization/sample-draft.json', 'resources/initialization/sample-references.json',
   'resources/initialization/sample-reference-1.png', 'resources/initialization/sample-reference-2.png',

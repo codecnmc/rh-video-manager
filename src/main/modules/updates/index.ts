@@ -57,9 +57,12 @@ export async function resolveRelease(currentVersion: string, request: typeof fet
     ? release.assets.find(asset => asset.name === 'core-' + version + '-' + base + '.zip'
       && /^sha256:[a-f0-9]{64}$/.test(asset.digest ?? '') && asset.size <= 256 * 1024 ** 2 && (!full || asset.size < full.size))
     : undefined
+  // 只有正式发行的标准 Windows 包和有效摘要才允许自动替换运行环境。
+  const installer = patch ?? (available && release.tag_name === 'v' + version && full
+    && /^sha256:[a-f0-9]{64}$/.test(full.digest ?? '') && full.size <= 2 * 1024 ** 3 ? full : undefined)
   const info: ReleaseUpdate = {
     currentVersion, latestVersion: release.tag_name, available, notes: release.body?.trim() ?? '',
-    size: patch?.size ?? full?.size ?? null, incremental: Boolean(patch)
+    size: patch?.size ?? full?.size ?? null, incremental: Boolean(patch), installable: Boolean(installer)
   }
-  return { info, patch }
+  return { info, patch, installer }
 }

@@ -23,7 +23,7 @@ export function registerPersonalLibrary(handle: DesktopHandle, library: ScriptLi
     if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('updates:progress', progress)
   }))
   handle('updates:restart', async () => {
-    settings.assertCanRestartForStorage()
+    settings.assertCanRestartForUpdate()
     restartForUpdate()
   })
   handle('updates:open-releases', async () => { await shell.openExternal(releasesUrl) })

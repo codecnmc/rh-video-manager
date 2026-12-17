@@ -43,9 +43,9 @@ export class MediaStorageService {
     return this.status()
   }
 
-  assertCanRestart(): void {
+  assertCanRestart(requireMigration = true): void {
     if (this.planning) throw new Error('正在设置素材位置，请稍候')
-    if (!this.status().pendingDirectory && !this.status().cleanupDirectory) throw new Error('没有待执行的素材迁移')
+    if (requireMigration && !this.status().pendingDirectory && !this.status().cleanupDirectory) throw new Error('没有待执行的素材迁移')
     this.assertIdle()
   }
 
