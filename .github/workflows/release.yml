@@ -142,7 +142,12 @@ jobs:
           test -s "artifacts/$ZIP.sha256"
           (cd artifacts && sha256sum --check "$ZIP.sha256")
           if gh release view "$RELEASE_TAG" --json isDraft > release-state.json 2> release-error.txt; then
-            node -e 'if (!JSON.parse(require("fs").readFileSync("release-state.json", "utf8")).isDraft) throw Error("Refusing to replace a published release")'
+            # 本次仅替换原 0.1.20，其他已发布版本继续禁止覆盖。
+            if [[ $(jq -r .isDraft release-state.json) == false ]]; then
+              test "$RELEASE_TAG" = v0.1.20
+              test "$(gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" --jq .id)" = 486028854
+              test "$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)" = "$GITHUB_SHA"
+            fi
           else
             gh release create "$RELEASE_TAG" --verify-tag --draft --title "羊驼AI影视 $RELEASE_TAG" --notes-file artifacts/release-notes.md
           fi
