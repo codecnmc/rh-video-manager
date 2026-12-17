@@ -33,7 +33,7 @@ function TimingCalibration({ config, samples, onChange, onClose }: Omit<Generati
   }}>
     <p className="dialog-context">{config.resolution} · {config.aspectRatio} · {config.instance === 'default' ? 'Lite' : config.instance === 'plus' ? 'Plus' : 'Ultra'} · {config.images} 图 / {config.videos} 视频 / {config.audio} 音频</p>
     <label className="field-label" htmlFor="timing-workflow">实测工作流 / 版本</label><Input id="timing-workflow" value={workflowLabel} maxLength={100} required onChange={(event) => setWorkflowLabel(event.target.value)} />
-    <label className="field-label" htmlFor="timing-duration">样本成片时长（秒）</label><Input id="timing-duration" type="number" min={4} max={15} step={1} value={duration} required onChange={(event) => setDuration(event.target.value)} />
+    <label className="field-label" htmlFor="timing-duration">样本成片时长（秒）</label><Input id="timing-duration" type="number" min={2} max={15} step={1} value={duration} required onChange={(event) => setDuration(event.target.value)} />
     <div className="timing-calibration-grid"><label className="field-label">最短生成耗时（秒）<Input type="number" min={1} max={86400} step={1} value={minimum} required onChange={(event) => setMinimum(event.target.value)} /></label>
       <label className="field-label">最长生成耗时（秒）<Input type="number" min={1} max={86400} step={1} value={maximum} required onChange={(event) => setMaximum(event.target.value)} /></label></div>
     <p className="dialog-context">仅记录该工作流实际运行耗时，不含上传、排队、冷启动和下载。更换工作流或采样设置后需重新标定。</p>
@@ -50,7 +50,7 @@ export function GenerationEstimate({ config, samples, ready, disabled, onChange 
     : `${formatGenerationTime(estimate.minSeconds)} – ${formatGenerationTime(estimate.maxSeconds)}` : '待标定'
   return <div className="generation-estimate">
     <div className="estimate-heading"><span><FontAwesomeIcon icon={faClock} />预估生成耗时</span>
-      <Button variant="ghost" size="icon" title="配置当前工作流实测耗时基准" aria-label="配置实测耗时基准" disabled={disabled || !ready || !Number.isInteger(config.duration) || config.duration < 4 || config.duration > 15} onClick={() => setCalibrating(true)}><FontAwesomeIcon icon={faSliders} /></Button></div>
+      <Button variant="ghost" size="icon" title="配置当前工作流实测耗时基准" aria-label="配置实测耗时基准" disabled={disabled || !ready || !Number.isInteger(config.duration) || config.duration < 2 || config.duration > 15} onClick={() => setCalibrating(true)}><FontAwesomeIcon icon={faSliders} /></Button></div>
     <div className="estimate-value" role="status" aria-live="polite"><strong>{ready ? `${estimate ? '约 ' : ''}${time}` : '参考素材读取中'}</strong><span>排队时间未知</span></div>
     <small title={estimate ? `基于 ${estimate.workflowLabel} 的实测数据；不是平台承诺，工作流与采样配置须保持一致` : 'RunningHub 未提供提交前 ETA；Lite / Plus / Ultra 的显存容量不能直接换算运行速度'}>
       {estimate ? `${estimate.scaled ? '按时长线性参考' : '实测范围参考'} · 不含排队与冷启动` : '暂无当前配置的实测基准'}</small>

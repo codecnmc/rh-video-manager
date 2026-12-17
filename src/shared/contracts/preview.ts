@@ -97,7 +97,7 @@ export const previewSnapshotSchema = z.object({
   cancelRequestedAt: z.string().datetime().optional(),
   localReservationReleasedAt: z.string().datetime().optional(),
   manualCancellationConfirmedAt: z.string().datetime().optional(),
-  requestedDuration: z.number().int().min(4).max(15).optional(),
+  requestedDuration: z.number().int().min(2).max(15).optional(),
   continuitySourceJobId: z.string().uuid().optional(),
   resultVideos: z.array(previewMediaSchema).max(100).optional(),
   finalArchive: z.object({ status: z.enum(['downloading', 'ready', 'failed']), source: z.string().max(10000),

@@ -10,7 +10,7 @@ export function matchesTimingConfiguration(sample: GenerationTimingSample, confi
 }
 
 export function estimateGenerationTime(config: TimingConfiguration, samples: GenerationTimingSample[] | undefined) {
-  if (!Number.isInteger(config.duration) || config.duration < 4 || config.duration > 15) return null
+  if (!Number.isInteger(config.duration) || config.duration < 2 || config.duration > 15) return null
   const sample = samples ? [...samples].reverse().find((item) => matchesTimingConfiguration(item, config)) : undefined
   if (!sample) return null
   // 只在相同档位、分辨率、比例及参考数量下按时长线性换算，不推断跨硬件或放大流程速度。
