@@ -1,3 +1,4 @@
+import { useResizeGuide } from '@/shared/lib/use-resize-guide'
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { faPlus, faPlay, faEye, faRotateRight, faTrash, faCopy, faMagnifyingGlass, faTableCells, faList, faFileLines, faChevronRight } from '@fortawesome/free-solid-svg-icons'
@@ -45,7 +46,10 @@ export function ImageWorkspace({ board, header, control, onDirty, onNotice, regi
   const [selected, setSelected] = useState<string[]>([])
   const [editorWidth, setEditorWidth] = useState(600)
   const [editorMaxWidth, setEditorMaxWidth] = useState(900)
-  const editorDrag = useRef<{ x: number; width: number } | null>(null)
+  const editorResize = useResizeGuide('x', 350, handle => ({
+    size: handle.parentElement?.getBoundingClientRect().width ?? editorWidth,
+    maximum: editorMaxWidth
+  }), setEditorWidth)
   const contentRef = useRef<HTMLDivElement>(null)
   const previewClickTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const saving = useRef(false)
@@ -329,16 +333,7 @@ export function ImageWorkspace({ board, header, control, onDirty, onNotice, regi
     </div>
     {activeSession && <aside id="image-task-inspector" className="image-workbench-editor image-workbench-inspector" aria-label="任务编辑">
         <div className="image-editor-resizer" role="separator" aria-label="调整任务编辑栏宽度" aria-orientation="vertical" aria-controls="image-task-inspector" aria-valuemin={350} aria-valuemax={editorMaxWidth} aria-valuenow={Math.min(editorWidth, editorMaxWidth)} tabIndex={0}
-          onPointerDown={(event) => {
-            if (event.button !== 0) return
-            event.preventDefault()
-            editorDrag.current = { x: event.clientX, width: event.currentTarget.parentElement?.getBoundingClientRect().width ?? editorWidth }
-            event.currentTarget.setPointerCapture(event.pointerId)
-          }}
-          onPointerMove={(event) => { if (editorDrag.current) resizeEditor(editorDrag.current.width + editorDrag.current.x - event.clientX) }}
-          onPointerUp={(event) => { editorDrag.current = null; if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId) }}
-          onLostPointerCapture={() => { editorDrag.current = null }}
-          onPointerCancel={() => { editorDrag.current = null }}
+          {...editorResize}
           onKeyDown={(event) => {
             if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
             event.preventDefault()

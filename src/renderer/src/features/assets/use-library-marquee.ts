@@ -25,6 +25,7 @@ export function useLibraryMarquee({ selected, onSelect, disabled, contextKey }: 
     let lastTime = 0
     let suppressClick = false
     let previousSelection = ''
+    let lastPoint: SelectionPoint | undefined
 
     function bounds() {
       const rect = viewport!.getBoundingClientRect()
@@ -39,7 +40,10 @@ export function useLibraryMarquee({ selected, onSelect, disabled, contextKey }: 
     }
     function update() {
       if (!gesture?.active) return
-      const rect = selectionRect(gesture.start, point(gesture.pointer))
+      const current = point(gesture.pointer)
+      if (current.x === lastPoint?.x && current.y === lastPoint.y) return
+      lastPoint = current
+      const rect = selectionRect(gesture.start, current)
       setRectangle(rect)
       const hits = gesture.items.filter((item) => intersectsSelection(rect, item.rect)).map((item) => item.id)
       const next = marqueeSelection(gesture.initial, hits, gesture.toggle)
@@ -51,16 +55,22 @@ export function useLibraryMarquee({ selected, onSelect, disabled, contextKey }: 
       const elapsed = Math.min(32, lastTime ? time - lastTime : 16) / 1000
       lastTime = time
       const rect = bounds()
+      const left = viewport!.scrollLeft
+      const top = viewport!.scrollTop
       viewport!.scrollLeft += edgeScrollSpeed(gesture.pointer.x - rect.left, viewport!.clientWidth) * elapsed
       viewport!.scrollTop += edgeScrollSpeed(gesture.pointer.y - rect.top, viewport!.clientHeight) * elapsed
       update()
-      frame = requestAnimationFrame(tick)
+      frame = 0
+      // 仅边缘自动滚动需要连续帧，鼠标停下后停止扫描素材。
+      if (viewport!.scrollLeft !== left || viewport!.scrollTop !== top) frame = requestAnimationFrame(tick)
+      else lastTime = 0
     }
     function finish() {
       const current = gesture
       gesture = null
       cancelAnimationFrame(frame)
       frame = 0; lastTime = 0
+      lastPoint = undefined
       setRectangle(null)
       viewport!.removeAttribute('data-marquee-active')
       if (current && viewport!.hasPointerCapture(current.pointerId)) viewport!.releasePointerCapture(current.pointerId)
@@ -95,13 +105,13 @@ export function useLibraryMarquee({ selected, onSelect, disabled, contextKey }: 
         gesture.active = true
         suppressClick = true
         viewport!.setAttribute('data-marquee-active', 'true')
-        frame = requestAnimationFrame(tick)
       }
-      update()
+      if (gesture.active && !frame) frame = requestAnimationFrame(tick)
     }
     function up(event: PointerEvent) {
       if (!gesture || event.pointerId !== gesture.pointerId) return
       move(event)
+      update()
       if (!gesture.active && !gesture.toggle) latest.current.onSelect([])
       finish()
     }

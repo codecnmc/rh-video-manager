@@ -33,7 +33,8 @@ export function VideoDraftList(props: VideoDraftListProps) {
     if (!list.current) return
     let initialIds: string[] = []
     const sortable = Sortable.create(list.current, {
-      animation: 150,
+      // 排序期间避免反复测量并动画移动整列草稿。
+      animation: 0,
       disabled,
       draggable: '.video-draft-row',
       filter: 'input',

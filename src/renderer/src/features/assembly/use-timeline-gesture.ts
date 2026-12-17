@@ -1,19 +1,34 @@
-import { useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import type { AssemblyVersion } from '@contracts/assembly'
 import { clearInvalidTransitions, snapTime, timelineClips } from './assembly-state'
 
-type Gesture = { kind: 'clip' | 'sound' | 'caption'; id: string; edge: 'in' | 'out' | 'move'; x: number; base: AssemblyVersion; next: AssemblyVersion; targetTrack: string | undefined }
+type Gesture = { pointerId: number; kind: 'clip' | 'sound' | 'caption'; id: string; edge: 'in' | 'out' | 'move'; x: number; base: AssemblyVersion; next: AssemblyVersion; targetTrack: string | undefined }
 
 export function useTimelineGesture(version: AssemblyVersion, zoom: number, position: number, snapping: boolean,
   onChange: (version: AssemblyVersion) => void) {
   const gesture = useRef<Gesture | null>(null)
+  const frame = useRef<number | null>(null)
+  const pending = useRef<PointerEvent<HTMLElement> | null>(null)
+  useEffect(() => () => {
+    if (frame.current !== null) cancelAnimationFrame(frame.current)
+  }, [])
   const [draft, setDraft] = useState<AssemblyVersion | null>(null)
   function begin(event: PointerEvent<HTMLElement>, kind: Gesture['kind'], id: string, edge: Gesture['edge']) {
-    if (event.button !== 0) return
+    if (event.button !== 0 || gesture.current) return
     event.preventDefault(); event.stopPropagation(); event.currentTarget.setPointerCapture(event.pointerId)
-    gesture.current = { kind, id, edge, x: event.clientX, base: version, next: version, targetTrack: undefined }
+    gesture.current = { pointerId: event.pointerId, kind, id, edge, x: event.clientX, base: version, next: version, targetTrack: undefined }
   }
   function move(event: PointerEvent<HTMLElement>) {
+    if (!gesture.current || !event.currentTarget.hasPointerCapture(event.pointerId)) return
+    pending.current = event
+    if (frame.current !== null) return
+    frame.current = requestAnimationFrame(() => {
+      frame.current = null
+      if (pending.current) preview(pending.current)
+      pending.current = null
+    })
+  }
+  function preview(event: PointerEvent<HTMLElement>) {
     const active = gesture.current
     if (!active) return
     const delta = (event.clientX - active.x) / zoom
@@ -21,10 +36,12 @@ export function useTimelineGesture(version: AssemblyVersion, zoom: number, posit
     const snap = (time: number) => snapTime(time, base, position, zoom, snapping && !event.altKey)
     let next = base
     if (active.kind === 'clip') {
-      const entry = timelineClips(base).find((item) => item.clip.id === id)
+      const entries = timelineClips(base)
+      const index = entries.findIndex((item) => item.clip.id === id)
+      const entry = entries[index]
       if (!entry) return
       const clip = entry.clip
-      const previousEnd = timelineClips(base)[base.clips.findIndex((item) => item.id === id) - 1]?.end ?? 0
+      const previousEnd = entries[index - 1]?.end ?? 0
       const patch = edge === 'move' ? { gapBefore: Math.max(0, snap(entry.start + delta) - previousEnd), transition: undefined } : edge === 'in'
         ? { inPoint: Math.max(0, Math.min(clip.outPoint - 1 / (base.frameRate ?? 30), clip.inPoint + snap(entry.start + delta) - entry.start)) }
         : { outPoint: Math.min(clip.sourceDuration, Math.max(clip.inPoint + 1 / (base.frameRate ?? 30), clip.outPoint + snap(entry.end + delta) - entry.end)) }
@@ -63,7 +80,12 @@ export function useTimelineGesture(version: AssemblyVersion, zoom: number, posit
   }
   function end(event: PointerEvent<HTMLElement>) {
     const active = gesture.current
-    if (!active) return
+    if (!active || active.pointerId !== event.pointerId) return
+    // 快速松手可能早于下一帧，先处理最后一次移动。
+    if (frame.current !== null) cancelAnimationFrame(frame.current)
+    frame.current = null
+    if (pending.current && event.type === 'pointerup') preview(event)
+    pending.current = null
     gesture.current = null; setDraft(null)
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
     if (active.targetTrack !== undefined && active.kind === 'sound') {
@@ -76,7 +98,7 @@ export function useTimelineGesture(version: AssemblyVersion, zoom: number, posit
       }) }
     }
     // 一次拖拽只生成一个撤销步骤，取消拖拽不写入工程。
-    if (event.type !== 'pointercancel' && version === active.base && JSON.stringify(active.base) !== JSON.stringify(active.next)) onChange(active.next)
+    if (event.type === 'pointerup' && version === active.base && JSON.stringify(active.base) !== JSON.stringify(active.next)) onChange(active.next)
   }
   return { version: draft ?? version, begin, move, end }
 }
