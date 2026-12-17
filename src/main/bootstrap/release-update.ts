@@ -57,7 +57,7 @@ export async function prepareDesktopRelease(version: unknown) {
 }
 
 async function startInstaller(directory: string, digest: string) {
-  const script = await readFile(join(process.resourcesPath, 'apply-update.ps1'), 'utf8')
+  const script = await readFile(join(app.getAppPath(), 'resources', 'apply-core.ps1'), 'utf8')
   const powershell = join(process.env.SystemRoot ?? 'C:/Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe')
   await new Promise<void>((resolve, reject) => {
     const child = spawn(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], {

@@ -54,7 +54,7 @@ export async function resolveRelease(currentVersion: string, request: typeof fet
   const version = latest.join('.')
   const full = release.assets.find(asset => asset.name === 'rh-video-manager-' + version + '-win-x64.zip')
   const patch = available && base && release.tag_name === 'v' + version
-    ? release.assets.find(asset => asset.name === 'update-' + version + '-' + base + '.zip'
+    ? release.assets.find(asset => asset.name === 'core-' + version + '-' + base + '.zip'
       && /^sha256:[a-f0-9]{64}$/.test(asset.digest ?? '') && asset.size <= 256 * 1024 ** 2 && (!full || asset.size < full.size))
     : undefined
   const info: ReleaseUpdate = {

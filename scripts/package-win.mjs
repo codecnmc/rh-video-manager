@@ -76,6 +76,13 @@ if (mode === 'release') {
 console.log(note)
 
 async function packageUpdate() {
+  // 绑定 ASAR 完整性哈希的 EXE 不能跨版本复用，禁止误发此类小包。
+  const executable = await readFile(join(unpacked, '羊驼AI影视.exe'))
+  const sentinel = 'dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX'
+  const wire = executable.indexOf(sentinel) + sentinel.length
+  if (wire < sentinel.length || executable[wire] !== 1 || executable[wire + 1] < 5 || executable[wire + 6] !== 48) {
+    throw new Error('Electron ASAR integrity configuration requires a full release')
+  }
   // 基础资源变化时必须改用完整包，避免新代码配上旧运行库。
   const files = ['羊驼AI影视.exe', 'resources/app.asar', 'resources/app.asar.unpacked']
   const base = createHash('sha256')
@@ -97,8 +104,14 @@ async function packageUpdate() {
   await walk('')
   const fingerprint = base.digest('hex')
   await writeFile(join(unpacked, 'resources/update-base.txt'), fingerprint)
-  const patch = join(root, 'release', 'update-' + metadataSource.version + '-' + fingerprint + '.zip')
-  const temporary = join(output, id + '.zip')
+  // 0.1.17 的助手要求 EXE；仅在过渡版额外生成旧格式。
+  if (metadataSource.version === '0.1.18') await zipUpdate('update', fingerprint, files)
+  await zipUpdate('core', fingerprint, files.slice(1))
+}
+
+async function zipUpdate(kind, fingerprint, files) {
+  const patch = join(root, 'release', kind + '-' + metadataSource.version + '-' + fingerprint + '.zip')
+  const temporary = join(output, randomUUID() + '.zip')
   for (const args of [['a', '-tzip', '-mx=7', '-mcu=on', temporary, ...files], ['t', temporary]]) {
     await new Promise((done, reject) => {
       const child = spawn(path7za, args, { cwd: unpacked, windowsHide: true, stdio: 'inherit' })

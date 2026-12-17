@@ -13,6 +13,7 @@ files:
   - resources/alpaca.ico
   - resources/TWEMOJI-LICENSE-GRAPHICS
   - resources/NOTICE.md
+  - resources/apply-core.ps1
 asarUnpack:
   - out/main/**
 beforePack: scripts/media-engine/before-pack.cjs
