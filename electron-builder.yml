@@ -14,8 +14,12 @@ files:
   - resources/TWEMOJI-LICENSE-GRAPHICS
   - resources/NOTICE.md
   - resources/apply-core.ps1
+  - CHANGELOG.md
+  - resources/skills/**
+  - '!resources/skills/director-workbench/**'
 asarUnpack:
   - out/main/**
+  - resources/skills/**
 beforePack: scripts/media-engine/before-pack.cjs
 extraResources:
   - from: resources/apply-update.ps1
@@ -34,11 +38,6 @@ extraResources:
     to: alpaca.ico
   - from: resources/alpaca.png
     to: alpaca.png
-  - from: resources/skills
-    to: skills
-    filter:
-      - '**/*'
-      - '!director-workbench/**'
   - from: resources/media-engine/win32-x64
     to: media-engine/win32-x64
     filter:

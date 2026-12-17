@@ -2,7 +2,7 @@ import { build, Platform, Arch } from 'electron-builder'
 import { createRequire } from 'node:module'
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { mkdir, readdir, rename, writeFile, stat, readFile } from 'node:fs/promises'
+import { copyFile, mkdir, readdir, rename, writeFile, stat, readFile } from 'node:fs/promises'
 import { join, dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
@@ -44,8 +44,8 @@ for (const file of ['羊驼AI影视.exe', 'resources/app.asar.unpacked/out/main/
   'resources/media-engine/win32-x64/ffmpeg.exe', 'resources/media-engine/win32-x64/ffprobe.exe',
   'resources/LICENSE', 'resources/notices/media-engine.md',
   'resources/media-engine/win32-x64/FFMPEG-LICENSE.txt', 'resources/media-engine/win32-x64/manifest.json',
-  'resources/skills/workbench-storyboard/SKILL.md', 'resources/skills/workbench-h3-prompts/SKILL.md',
-  'resources/skills/workbench-editing/SKILL.md', 'resources/skills/workbench-mcp/SKILL.md']) {
+  ...['workbench-storyboard', 'workbench-h3-prompts', 'workbench-editing', 'workbench-mcp', 'jianying-draft-editor']
+    .map(skill => 'resources/app.asar.unpacked/resources/skills/' + skill + '/SKILL.md')]) {
   if (!(await stat(join(unpacked, file))).isFile()) throw new Error(`Missing packaged resource: ${file}`)
 }
 const note = mode === 'release'
@@ -54,7 +54,14 @@ const note = mode === 'release'
   ? '本机现有数据调试版：直接使用 %APPDATA%\\AI 视频工作台。保留现有项目、素材位置、账号加密 Key 和 MCP 配置。不会把数据或 Key 复制进 ZIP；仅适用于当前 Windows 用户和电脑。修改会写入原数据。请先关闭开发版，再运行本包，避免单实例冲突和 MCP 5189 端口冲突。MCP 授权仍由软件设置控制，不会扩大授权。'
   : `空白配置版：使用独立数据目录 %APPDATA%\\AI 视频工作台 profiles\\empty-${id}。不读取现有项目、账号或 MCP 配置。每次重新打包生成新的空白配置；同一包再次运行保留本包使用记录。MCP 首次需手动配置授权，固定 5189 端口不能与现有数据版同时使用。`
 await writeFile(join(unpacked, '使用说明.txt'), `${note}\r\n\r\n请完整解压后运行 羊驼AI影视.exe，不要只复制 EXE。\r\n新版可能升级共享数据库，升级后旧版不一定能打开同一份数据；移动素材目录不会改变这一限制。数据库结构升级前会在数据目录的 database/backups 中保存一致性备份，备份失败则停止升级。请保留当前数据和素材，不要手工降低数据库版本号，也不要直接用旧备份覆盖当前数据；旧备份不包含后续修改和素材文件。\r\n公开分发前须落实内置 FFmpeg 及静态依赖的完整对应源码等许可义务，详见 resources/notices/media-engine.md。\r\n`, 'utf8')
-if (mode === 'release') await packageUpdate()
+if (mode === 'release') {
+  const changelog = extractFile(join(unpacked, 'resources/app.asar'), 'CHANGELOG.md').toString('utf8')
+  const entry = changelog.split(/^## /m).find(section => section.startsWith(metadataSource.version + ' · '))
+  if (!entry) throw new Error('Missing release notes for ' + metadataSource.version)
+  await writeFile(join(root, 'release', 'release-notes.md'), entry.trim() + '\n', 'utf8')
+  await writeFile(join(unpacked, '使用说明.txt'), '\r\n\r\n' + entry.trim() + '\r\n', { flag: 'a' })
+  await packageUpdate()
+}
 const archive = join(root, 'release', `${name}.zip`)
 await new Promise((resolveResult, reject) => {
   const child = spawn(path7za, ['a', '-tzip', '-mx=5', archive, 'win-unpacked'], { cwd: output, windowsHide: true, stdio: 'inherit' })
@@ -102,11 +109,23 @@ async function packageUpdate() {
     }
   }
   await walk('')
-  const fingerprint = base.digest('hex')
+  // Skill 随核心整体替换。两套 0.1.19 运行环境仅有两个初始化示例 JSON 的换行不同。
+  // 仅匹配已核对的完整运行资源哈希，其他环境继续用自身指纹。
+  const runtimeHash = base.digest('hex')
+  const compatible = new Map([
+    ['5ed697b1b3615aee541286e69f5767d0c5bba5a2272b9eaa5fa13261f37805a7', '5e637ca63fe6d429d0968b116404ae0c4e7793712c64d24eca092dcf38567710'],
+    ['a7072507c734035f12ebb0dd6d8f7802bfb80e376109aed6762ad569dfd9ba39', 'e76bbff4cd864da844bfadeadf8d0e2391f2cb6726a6649b20fa52b1d16d30de']
+  ])
+  const fingerprint = compatible.get(runtimeHash) ?? runtimeHash
   await writeFile(join(unpacked, 'resources/update-base.txt'), fingerprint)
   // 0.1.17 的助手要求 EXE；仅在过渡版额外生成旧格式。
   if (metadataSource.version === '0.1.18') await zipUpdate('update', fingerprint, files)
-  await zipUpdate('core', fingerprint, files.slice(1))
+  const core = await zipUpdate('core', fingerprint, files.slice(1))
+  if (compatible.has(runtimeHash)) {
+    for (const alias of compatible.values()) {
+      if (alias !== fingerprint) await copyFile(core, join(root, 'release', 'core-' + metadataSource.version + '-' + alias + '.zip'))
+    }
+  }
 }
 
 async function zipUpdate(kind, fingerprint, files) {
@@ -121,4 +140,5 @@ async function zipUpdate(kind, fingerprint, files) {
   }
   await rename(temporary, patch)
   console.log('Update ZIP bytes:', (await stat(patch)).size)
+  return patch
 }

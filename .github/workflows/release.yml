@@ -82,7 +82,9 @@ jobs:
           $entry = [regex]::Match($changelog, $pattern)
           if (!$entry.Success) { throw 'Missing detailed changelog for release version' }
           $patch = @(Get-ChildItem "release/core-$version-*.zip")
-          if ($patch.Count -ne 1) { throw 'Expected one incremental ZIP' }
+          if (!$patch.Count -or $patch.Count -gt 2) { throw 'Unexpected incremental ZIP count' }
+          if ($version -eq '0.1.20' -and $patch.Count -ne 2) { throw 'Missing compatible 0.1.19 update' }
+          if (@($patch | Get-FileHash -Algorithm SHA256 | Select-Object -ExpandProperty Hash -Unique).Count -ne 1) { throw 'Incremental ZIP contents differ' }
           $full = Get-Item "release/rh-video-manager-$version-win-x64.zip"
           $sizes = '本次构建实测：完整包 {0:F2} MiB，程序增量包 {1:F2} MiB。后续版本以更新弹窗显示为准。' -f ($full.Length / 1MB), ($patch[0].Length / 1MB)
           $contents = [IO.Compression.ZipFile]::OpenRead($patch[0].FullName)
@@ -145,12 +147,12 @@ jobs:
             gh release create "$RELEASE_TAG" --verify-tag --draft --title "羊驼AI影视 $RELEASE_TAG" --notes-file artifacts/release-notes.md
           fi
           updates=(artifacts/core-*.zip)
-          test "${#updates[@]}" = 1
+          test "${#updates[@]}" -ge 1
           test -s "${updates[0]}"
           if [[ "$VERSION" == "0.1.18" ]]; then
             legacy=(artifacts/update-*.zip)
             test -s "${legacy[0]}"
             gh release upload "$RELEASE_TAG" "${legacy[0]}" --clobber
           fi
-          gh release upload "$RELEASE_TAG" "artifacts/$ZIP" "artifacts/$ZIP.sha256" "${updates[0]}" --clobber
+          gh release upload "$RELEASE_TAG" "artifacts/$ZIP" "artifacts/$ZIP.sha256" "${updates[@]}" --clobber
           gh release edit "$RELEASE_TAG" --draft=false --latest --notes-file artifacts/release-notes.md

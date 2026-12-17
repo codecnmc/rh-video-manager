@@ -432,7 +432,9 @@ export async function initializeWorkbench(): Promise<boolean> {
     catch (error) { resumeVideo?.(); resumeImage?.(); throw error }
     return () => { try { resumeVideo?.() } finally { resumeImage?.(); resumeWorkflows?.() } }
   })
-  const skills = new BuiltinSkillService(new LocalBuiltinSkillFiles(join(app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'resources'), 'skills')))
+  const skillRoot = app.isPackaged ? join(process.resourcesPath, 'app.asar.unpacked', 'resources', 'skills')
+    : join(app.getAppPath(), 'resources', 'skills')
+  const skills = new BuiltinSkillService(new LocalBuiltinSkillFiles(skillRoot))
   // 迁移过程中不能经窗口关闭或托盘退出中断数据库与文件的交接。
   let taskQuitConfirmed = false
   let taskQuitPromptPending = false
