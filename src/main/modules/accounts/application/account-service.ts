@@ -43,6 +43,13 @@ export class AccountService {
     return this.vault.open(account.cipher)
   }
 
+  isKeyOnlyUpdate(input: SaveAccount): boolean {
+    if (!input.id || !input.apiKey) return false
+    const account = this.get(input.id)
+    return account.identity === input.identity && account.name === input.name &&
+      account.enabled === input.enabled && account.concurrency === input.concurrency
+  }
+
   save(input: SaveAccount): AccountPool {
     const existing = input.id ? this.get(input.id) : null
     if (input.apiKey && input.apiKey.length < 10) throw new Error('API Key 长度不正确')

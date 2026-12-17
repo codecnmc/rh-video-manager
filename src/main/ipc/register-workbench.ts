@@ -146,7 +146,7 @@ export function registerWorkbench(workspace: WorkspaceService, previews: Preview
   handle('accounts:save', async (input) => {
     const parsed = saveAccountSchema.parse(input)
     if (parsed.id && personalLibrary?.runs?.hasPending(parsed.id)) throw new Error('该账号仍有工作流任务未完成或受理待核对')
-    if (parsed.id && generation.hasPending(undefined, undefined, parsed.id)) throw new Error('该账号仍有未完成或受理不明的视频任务，暂不能修改账号配置')
+    if (parsed.id) generation.assertAccountEditable(parsed.id, accounts.isKeyOnlyUpdate(parsed))
     return accounts.save(parsed)
   })
   handle('accounts:delete', async (input) => {

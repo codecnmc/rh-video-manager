@@ -137,6 +137,20 @@ export class GenerationService {
       }
     }
   }
+  assertAccountEditable(accountId: string, keyOnly: boolean): void {
+    const pending = this.repository.list().filter(({ preview }) => preview.accountId === accountId && !terminal(preview))
+    if (!pending.length) return
+    // 仅换 Key 可继续核对已受理取消的任务。手动释放占位本身不足以放行。
+    const blocking = pending.filter(({ phase, preview }) => !(phase === 'accepted' &&
+      preview.provider !== 'comfyui' && preview.taskId && preview.cancelState === 'requested' &&
+      preview.localReservationReleasedAt))
+    if (blocking.length) {
+      const task = blocking[0]
+      throw new Error(`该账号仍有 ${blocking.length} 条未完成或受理待核对的视频任务（如 ${task.preview.taskId || task.id}），暂不能修改账号配置`)
+    }
+    if (!keyOnly) throw new Error(`该账号有 ${pending.length} 条取消已受理、远端终态待核对的任务，请在任务队列“已取消”中查看。目前仅可替换同一账号的 API Key`)
+  }
+
   hasPending(projectId?: string, draftId?: string, accountId?: string, workflowConfigId?: string): boolean {
     return this.repository.list().some((job) => !terminal(job.preview) &&
       (!projectId || job.preview.projectId === projectId) && (!draftId || job.preview.draftId === draftId) &&
