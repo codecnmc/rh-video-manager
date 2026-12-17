@@ -13,6 +13,7 @@ try {
   $parent = Get-Process -Id $env:WORKBENCH_UPDATE_PID
   if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $env:WORKBENCH_UPDATE_HASH) { throw 'Invalid checksum' }
   Add-Type -AssemblyName System.IO.Compression.FileSystem
+  [Console]::WriteLine('extracting')
   [IO.Compression.ZipFile]::ExtractToDirectory($zip, $target)
   foreach ($part in $parts) {
     if (!(Test-Path -LiteralPath (Join-Path $target $part))) { throw 'Incomplete package' }

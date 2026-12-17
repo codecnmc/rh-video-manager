@@ -83,11 +83,15 @@ svg { flex-shrink: 0; }
 .window-update:hover { background: #d4eeec; }
 .update-summary, .update-progress { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--muted); }
 .update-summary strong { color: var(--primary); }
-.update-notice h3 { margin: 20px 0 8px; font-size: 14px; }
-.release-notes { max-height: 40vh; overflow: auto; white-space: pre-wrap; line-height: 1.7; overflow-wrap: anywhere; }
-.update-progress { margin-top: 16px; }
-.update-progress progress { flex: 1; accent-color: var(--primary); }
-.update-notice p { margin: 16px 0; color: var(--muted); font-size: 12px; }
+.update-notice > h3 { margin: 20px 0 8px; font-size: 14px; }
+.release-notes .markdown-preview { max-height: 40vh; padding: 0 10px 0 0; }
+.release-notes .markdown-preview :is(h1, h2, h3) { font-size: 15px; font-weight: 600; }
+.release-notes .markdown-preview li + li { margin-top: 6px; }
+.update-progress { margin-top: 16px; flex-wrap: wrap; gap: 8px; font-variant-numeric: tabular-nums; }
+.update-progress progress { width: 100%; height: 8px; appearance: none; border: 0; border-radius: 4px; overflow: hidden; }
+.update-progress progress::-webkit-progress-bar { background: var(--border); }
+.update-progress progress::-webkit-progress-value { background: var(--primary); }
+.update-notice > p { margin: 16px 0; color: var(--muted); font-size: 12px; }
 .window-controls { -webkit-app-region: no-drag; display: flex; flex-shrink: 0; height: 100%; }
 .window-controls button { border: 0; border-radius: 0; width: 46px; height: 100%; background: transparent; font-size: 14px; }
 .window-controls button:hover { background: #e7edef; }

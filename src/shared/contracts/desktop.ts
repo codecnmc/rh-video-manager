@@ -49,6 +49,7 @@ export interface DesktopApi {
   onWindowClosePrompt(listener: (prompt: import('./window-close').WindowClosePrompt | null) => void): () => void
   checkReleaseUpdate(): Promise<Result<import('./updates').ReleaseUpdate>>
   prepareReleaseUpdate(version: string): Promise<Result<void>>
+  onReleaseProgress(listener: (progress: import('./updates').ReleaseProgress) => void): () => void
   restartForUpdate(): Promise<Result<void>>
   openReleaseDownloads(): Promise<Result<void>>
   workbenchWindowContext(): Promise<Result<import('./workbench-windows').WorkbenchWindowContext>>

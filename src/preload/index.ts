@@ -4,6 +4,7 @@ import type { PreviewEvent } from '../shared/contracts/preview'
 import { previewNotificationTargetSchema } from '../shared/contracts/preview'
 import { assemblyExportProgressSchema } from '../shared/contracts/assembly-export'
 import { windowClosePromptSchema } from '../shared/contracts/window-close'
+import { releaseProgressSchema } from '../shared/contracts/updates'
 
 const api: DesktopApi = {
   initializationStatus: () => ipcRenderer.invoke('initialization:status'),
@@ -41,6 +42,14 @@ const api: DesktopApi = {
   },
   checkReleaseUpdate: () => ipcRenderer.invoke('updates:check'),
   prepareReleaseUpdate: (version) => ipcRenderer.invoke('updates:prepare', version),
+  onReleaseProgress: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, input: unknown) => {
+      const parsed = releaseProgressSchema.safeParse(input)
+      if (parsed.success) listener(parsed.data)
+    }
+    ipcRenderer.on('updates:progress', handler)
+    return () => ipcRenderer.removeListener('updates:progress', handler)
+  },
   restartForUpdate: () => ipcRenderer.invoke('updates:restart'),
   openReleaseDownloads: () => ipcRenderer.invoke('updates:open-releases'),
   workbenchWindowContext: () => ipcRenderer.invoke('workbench:window-context'),

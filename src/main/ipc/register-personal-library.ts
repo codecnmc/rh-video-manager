@@ -19,7 +19,9 @@ export function registerPersonalLibrary(handle: DesktopHandle, library: ScriptLi
   handle('settings:save-preferences', async (input) => settings.save(appPreferencesSchema.partial().parse(input)))
   handle('settings:information', async () => settings.information())
   handle('updates:check', checkDesktopRelease)
-  handle('updates:prepare', prepareDesktopRelease)
+  handle('updates:prepare', (version, window) => prepareDesktopRelease(version, (progress) => {
+    if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('updates:progress', progress)
+  }))
   handle('updates:restart', async () => {
     settings.assertCanRestartForStorage()
     restartForUpdate()
