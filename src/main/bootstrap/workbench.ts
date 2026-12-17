@@ -13,6 +13,7 @@ import { WindowClosePrompts } from './window-close-prompts'
 import { isLocalDialog, showLocalDialog } from './local-dialog'
 import { join } from 'node:path'
 import { mkdirSync } from 'node:fs'
+import { recoverDirectory } from './startup-directory'
 import { createHash, randomUUID } from 'node:crypto'
 import { SqliteWorkspaceRepository, WorkbenchDatabase } from '../infrastructure/database/workspace-repository'
 import { SqliteProjectRepository } from '../infrastructure/database/project-repository'
@@ -99,7 +100,9 @@ export async function initializeWorkbench(): Promise<boolean> {
   const projects = new ProjectService(new SqliteProjectRepository(database.connection))
   const scripts = new ScriptService(new SqliteScriptRepository(database.connection))
   const personalLibrary = new ScriptLibraryService(new SqliteScriptLibraryRepository(database.connection), randomUUID)
-  const mediaStorage = new MediaStorageService(new SqliteMediaStorageRepository(database.connection), new LocalMediaStorageFiles(), app.getPath('userData'), () => {
+  const mediaRepository = new SqliteMediaStorageRepository(database.connection)
+  const mediaFiles = new LocalMediaStorageFiles()
+  const mediaStorage = new MediaStorageService(mediaRepository, mediaFiles, app.getPath('userData'), () => {
     const blockers: string[] = []
     if (library.hasPendingImports()) blockers.push('素材正在导入')
     // 迁移在下次启动、恢复任务之前执行；与退出使用同一活动判断，历史待核对记录不应永久阻止迁移。
@@ -110,7 +113,17 @@ export async function initializeWorkbench(): Promise<boolean> {
     if (assemblyExport.hasActivity()) blockers.push('成片正在导出')
     if (blockers.length) throw new Error(`暂时无法迁移素材：${blockers.join('；')}。请完成后重试。`)
   })
-  // 所有文件适配器和任务恢复之前迁移，旧路径不再有进程内写入。
+  // 必须在迁移、旧副本清理和采样目录自动创建前发现失效路径。
+  const original = mediaStorage.status().directory
+  const names = mediaRepository.managedNames()
+  const validateMedia = (directory: string) => mediaFiles.validateLocation(directory, names)
+  try { await validateMedia(original) }
+  catch {
+    try {
+      await recoverDirectory('素材目录', original, '请选择包含 assets 子文件夹的原素材目录。数据库和项目仍保存在原位置。',
+        validateMedia, async (path) => mediaStorage.reconnectAtStartup(path))
+    } catch (error) { database.close(); throw error }
+  }
   await mediaStorage.initialize()
   const mediaDirectory = mediaStorage.status().directory
   const settings = new SettingsService(new SqlitePreferencesRepository(database.connection), new LocalSettingsEnvironment(() => mediaDirectory), mediaStorage)

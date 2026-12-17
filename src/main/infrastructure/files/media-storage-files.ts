@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { constants, createReadStream, type Stats } from 'node:fs'
-import { copyFile, link, lstat, mkdir, mkdtemp, open, readdir, realpath, rmdir, statfs, unlink, writeFile } from 'node:fs/promises'
+import { access, copyFile, link, lstat, mkdir, mkdtemp, open, readdir, realpath, rmdir, statfs, unlink, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import type { MediaStorageFiles } from '../../modules/settings'
 
@@ -62,6 +62,28 @@ async function inventory(directory: string): Promise<{ files: MediaFile[]; direc
 }
 
 export class LocalMediaStorageFiles implements MediaStorageFiles {
+  async validateLocation(directory: string, names: string[]): Promise<string> {
+    const base = await root(directory)
+    await access(base, constants.R_OK | constants.W_OK)
+    for (const folder of folders) {
+      try {
+        await directoryWithin(base, folder, false)
+        await access(join(base, folder), constants.R_OK | constants.W_OK)
+      } catch (error) {
+        if (!missing(error) || (folder === 'assets' && names.length)) throw error
+      }
+    }
+    // 日常启动只核对一个受管文件，单个文件丢失时再查目录，避免误判整库失联。
+    const sample = names[0]
+    if (sample) {
+      const assets = join(base, 'assets')
+      if (/^[a-f0-9-]{36}\.[a-z0-9]+$/.test(sample) && (await lstat(join(assets, sample)).catch(() => null))?.isFile()) return base
+      const files = new Set((await readdir(assets, { withFileTypes: true })).filter((item) => item.isFile()).map((item) => item.name))
+      if (!names.some((item) => files.has(item))) throw new Error('未找到原素材')
+    }
+    return base
+  }
+
   async allocate(parent: string, source: string): Promise<string> {
     const selected = await realpath(parent)
     if (!(await lstat(selected)).isDirectory()) throw new Error('请选择文件夹')

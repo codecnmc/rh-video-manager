@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs'
 import { dataProfileDirectory } from './bootstrap/data-profile'
 import { activateDataLocation } from './bootstrap/data-location'
+import { StartupCancelled } from './bootstrap/startup-directory'
 
 let tray: Tray | undefined
 let startupConfigurationError = false
@@ -60,6 +61,7 @@ if (!app.requestSingleInstanceLock()) {
     ]))
     tray.on('double-click', showWindow)
   }).catch(async (error: unknown) => {
+    if (error instanceof StartupCancelled) { app.exit(0); return }
     startupFailed = true
     // 加载失败的空白窗口不能继续承载业务操作或遮挡诊断窗口。
     for (const window of BrowserWindow.getAllWindows()) window.destroy()
@@ -76,7 +78,9 @@ if (!app.requestSingleInstanceLock()) {
     const databaseVersions = error instanceof Error && 'databaseVersion' in error && 'supportedVersion' in error &&
       Number.isSafeInteger(error.databaseVersion) && Number.isSafeInteger(error.supportedVersion)
       ? `当前数据版本：${error.databaseVersion}；此程序支持到：${error.supportedVersion}。\n\n` : ''
-    const explanation = code === 'DATABASE_VERSION_TOO_NEW'
+    const explanation = code === 'GENERATION_SNAPSHOT_INVALID'
+      ? '当前版本无法读取已保存的视频任务。请使用创建这些任务的版本或更新版本打开。若已是最新版，请保留数据库并核对任务记录。'
+      : code === 'DATABASE_VERSION_TOO_NEW'
       ? `${databaseVersions}此旧版程序无法读取新版工作台的数据。请退出后使用升级这些数据的版本或更新版本，并完整解压软件包。\n\n素材目录迁移不会降低数据库版本。请勿修改数据库版本号；如需回退，请先保留当前数据，再使用升级前的独立备份。`
       : code === 'DATABASE_BACKUP_FAILED'
         ? '数据库升级前的安全备份未能完成，已停止升级。请检查数据目录所在磁盘的剩余空间和写入权限后重试。'

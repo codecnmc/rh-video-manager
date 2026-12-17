@@ -10,6 +10,10 @@ const stateSchema = z.strictObject({
 
 export class SqliteMediaStorageRepository implements MediaStorageRepository {
   constructor(private readonly database: DatabaseSync) {}
+  managedNames(): string[] {
+    return this.database.prepare('SELECT stored_name FROM assets WHERE stored_name IS NOT NULL AND deleted_at IS NULL')
+      .all().map((row) => String(row.stored_name))
+  }
   read(): MediaStorageState {
     const row = this.database.prepare('SELECT data FROM media_storage_settings WHERE singleton = 1').get()
     return row ? stateSchema.parse(JSON.parse(String(row.data)) as unknown)

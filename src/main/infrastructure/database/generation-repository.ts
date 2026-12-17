@@ -31,7 +31,13 @@ export class SqliteGenerationRepository implements GenerationRepository {
   }
   list(): GenerationRecord[] {
     return this.database.prepare('SELECT snapshot FROM generation_jobs ORDER BY created_at DESC, id').all()
-      .map((row) => recordSchema.parse(JSON.parse(String(row.snapshot)) as unknown))
+      .map((row) => {
+        try { return recordSchema.parse(JSON.parse(String(row.snapshot)) as unknown) }
+        catch {
+          // 任务快照可能来自更新版本，不能跳过未完成任务或向日志输出提示词。
+          throw Object.assign(new Error('视频任务快照格式不兼容'), { code: 'GENERATION_SNAPSHOT_INVALID' })
+        }
+      })
   }
   save(record: GenerationRecord): void {
     recordSchema.parse(record)

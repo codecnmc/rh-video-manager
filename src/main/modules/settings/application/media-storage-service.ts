@@ -12,6 +12,12 @@ export class MediaStorageService {
     return { ...state, directory: state.directory ?? this.defaultDirectory, error: this.error }
   }
 
+  reconnectAtStartup(directory: string): void {
+    // 重新定位原文件时，旧计划的源和目标已不可靠，禁止随后自动清理旧副本。
+    this.repository.write({ directory, pendingDirectory: null, cleanupDirectory: null })
+    this.error = ''
+  }
+
   async plan(parent: string): Promise<MediaStorageStatus> {
     if (this.planning) throw new Error('正在设置素材位置，请稍候')
     this.assertIdle()
