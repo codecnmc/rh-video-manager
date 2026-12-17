@@ -23,11 +23,18 @@ export class InitializationService {
     const preferences = this.settings.preferences()
     if (this.location().error) { this.settings.save({ initializationStarted: true, initializationVersion: 0 }); return true }
     if ((preferences.initializationVersion ?? 0) >= 1) return false
-    const empty = !this.accounts.list().accounts.length && !this.sources.list().sources.length &&
-      !this.workflows.list().length && !(await this.workspace.load()).projects.length
-    const required = preferences.initializationStarted === true || empty
-    if (required) this.settings.save({ initializationStarted: true })
-    return required
+    const configured = this.accounts.list().accounts.length > 0 || this.sources.list().sources.length > 0 ||
+      this.workflows.list().length > 0 || (await this.workspace.load()).projects.length > 0
+    // 新向导在校验前就保存账号，失败或中途退出时仍需继续剩余步骤。
+    const unfinished = preferences.initializationStarted && preferences.initializationProvider &&
+      !preferences.onboardingVersion
+    if (configured && !unfinished) {
+      // 清除历史启动标记，避免伪造完成记录影响 MCP 只读授权恢复。
+      if (preferences.initializationStarted) this.settings.save({ initializationStarted: false })
+      return false
+    }
+    if (!preferences.initializationStarted) this.settings.save({ initializationStarted: true })
+    return true
   }
   async status(): Promise<InitializationStatus> {
     const preferences = this.settings.preferences()
