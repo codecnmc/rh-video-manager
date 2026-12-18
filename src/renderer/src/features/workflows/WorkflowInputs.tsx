@@ -12,7 +12,7 @@ import './workflow-inputs.css'
 import type { RestoredWorkflowInput } from './restore-workflow-input'
 import { workflowInputState } from './workflow-input-state'
 
-export function WorkflowInputs({ workflow, initial, blocked = false, onBusy, onRun, onChooseMedia, onChooseVoice, onDirty }: { workflow: Workflow; initial?: RestoredWorkflowInput; blocked?: boolean; onBusy?: (busy: boolean) => void;
+export function WorkflowInputs({ workflow, initial, blocked = false, runBlocked = false, onBusy, onRun, onChooseMedia, onChooseVoice, onDirty }: { workflow: Workflow; initial?: RestoredWorkflowInput; blocked?: boolean; runBlocked?: boolean; onBusy?: (busy: boolean) => void;
   onRun?: (values: StartWorkflowRun['values'], instance: StartWorkflowRun['instance']) => Promise<boolean | void>;
   onChooseMedia?: (key: string) => Promise<Asset | null>; onChooseVoice?: (id: string) => Promise<Asset>;
   onDirty?: (value: boolean) => void }) {
@@ -58,7 +58,7 @@ export function WorkflowInputs({ workflow, initial, blocked = false, onBusy, onR
   }
   return <><form className="workflow-dynamic-fields" onSubmit={async (event) => {
     event.preventDefault()
-    if (!onRun || busy || blocked || !workflow.form) return
+    if (!onRun || busy || blocked || runBlocked || !workflow.form) return
     const inputs: StartWorkflowRun['values'] = {}
     for (const field of workflow.form.fields) {
       const setting = configured.find((item) => item.key === field.key)
@@ -73,7 +73,7 @@ export function WorkflowInputs({ workflow, initial, blocked = false, onBusy, onR
     {configured.filter((field) => field.visibility === 'common').map(renderField)}
     {advanced.length > 0 && <details className="workflow-advanced"><summary>高级设置 <span className="muted">{advanced.length} 项</span></summary><div className="workflow-advanced-fields">{advanced.map(renderField)}</div></details>}
     {onRun && <div className="workflow-run-actions">{workflow.provider === 'comfyui' ? <span className="muted">ComfyUI · {workflow.sourceName} · 在指定实例排队</span> : <label className="workflow-instance">运行实例<SelectField aria-label="运行实例" value={instance} onChange={(event) => setInstance(event.target.value as StartWorkflowRun['instance'])}><SelectOption value="default">Lite</SelectOption><SelectOption value="plus">Plus</SelectOption><SelectOption value="ultra">Ultra</SelectOption></SelectField></label>}
-      <Button type="submit" disabled={!workflow.enabled || Boolean(workflow.error)}>{busy ? '处理中' : '确认并运行'}</Button></div>}
+      <Button type="submit" disabled={runBlocked || !workflow.enabled || Boolean(workflow.error)}>{busy ? '处理中' : '确认并运行'}</Button></div>}
   </fieldset>{error && <p className="field-error" role="alert">{error}</p>}{!onRun && <p className="muted">当前为输入表单预览，不会提交生成。</p>}</form>
     {voiceField && onChooseVoice && <VoicePicker onClose={() => setVoiceField(null)} onPick={async (id) => { bind(voiceField, await onChooseVoice(id)) }} />}
   </>
