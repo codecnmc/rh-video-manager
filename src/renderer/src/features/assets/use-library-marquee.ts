@@ -45,6 +45,15 @@ export function useLibraryMarquee({ selected, onSelect, disabled, contextKey }: 
       lastPoint = current
       const rect = selectionRect(gesture.start, current)
       setRectangle(rect)
+      // 滚动中补充新挂载的虚拟行；已滚出窗口的几何位置仍用于跨屏框选。
+      const origin = bounds()
+      const positions = new Map(gesture.items.map((item) => [item.id, item]))
+      for (const item of viewport!.querySelectorAll<HTMLElement>('[data-asset-id]')) {
+        const box = item.getBoundingClientRect()
+        positions.set(item.dataset.assetId!, { id: item.dataset.assetId!, rect: { left: box.left - origin.left + viewport!.scrollLeft,
+          top: box.top - origin.top + viewport!.scrollTop, width: box.width, height: box.height } })
+      }
+      gesture.items = [...positions.values()]
       const hits = gesture.items.filter((item) => intersectsSelection(rect, item.rect)).map((item) => item.id)
       const next = marqueeSelection(gesture.initial, hits, gesture.toggle)
       const signature = JSON.stringify(next)
@@ -129,6 +138,7 @@ export function useLibraryMarquee({ selected, onSelect, disabled, contextKey }: 
     viewport.addEventListener('click', click, true)
     viewport.addEventListener('scroll', update)
     viewport.addEventListener('contextmenu', finish)
+    viewport.addEventListener('virtual-list-pagechange', finish)
     window.addEventListener('blur', finish)
     window.addEventListener('resize', finish)
     window.addEventListener('keydown', key)
@@ -143,6 +153,7 @@ export function useLibraryMarquee({ selected, onSelect, disabled, contextKey }: 
       viewport.removeEventListener('click', click, true)
       viewport.removeEventListener('scroll', update)
       viewport.removeEventListener('contextmenu', finish)
+      viewport.removeEventListener('virtual-list-pagechange', finish)
       window.removeEventListener('blur', finish)
       window.removeEventListener('resize', finish)
       window.removeEventListener('keydown', key)

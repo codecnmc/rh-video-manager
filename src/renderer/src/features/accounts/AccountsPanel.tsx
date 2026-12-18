@@ -1,7 +1,8 @@
+import { VirtualTableBody } from '@/components/ui/virtual-table-body'
 import { confirmAction } from '@/components/ui/confirmation'
 import { Input } from '@/components/ui/input'
 import { CheckboxField } from '@/components/ui/checkbox-field'
-import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from '@/components/ui/table'
+import { Table, TableHeader, TableRow, TableHead, TableCell } from '@/components/ui/table'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -102,8 +103,7 @@ export function AccountsPanel({ onDirty, onNotice, renderWorkflows }: {
     {accounts.error && <p className="field-error">{accounts.error.message}</p>}
     <AccountSummary pool={pool} />
     <div className={`management-layout ${editing !== undefined ? 'editing' : ''}`}><div className="management-table-scroll"><Table className="management-table account-table"><TableHeader><TableRow>
-      <TableHead scope="col">账号</TableHead><TableHead scope="col">Key / 类型</TableHead><TableHead scope="col">积分 / 钱包</TableHead><TableHead scope="col">并发上限</TableHead><TableHead scope="col">远端队列</TableHead><TableHead scope="col">同步状态</TableHead><TableHead scope="col">操作</TableHead></TableRow></TableHeader><TableBody>
-      {pool?.accounts.map((account) => <TableRow key={account.id}><TableCell><div className="account-identity"><strong title={account.name}>{account.name}</strong><small title={account.identity}>{account.identity}</small></div>
+      <TableHead scope="col">账号</TableHead><TableHead scope="col">Key / 类型</TableHead><TableHead scope="col">积分 / 钱包</TableHead><TableHead scope="col">并发上限</TableHead><TableHead scope="col">远端队列</TableHead><TableHead scope="col">同步状态</TableHead><TableHead scope="col">操作</TableHead></TableRow></TableHeader><VirtualTableBody items={pool?.accounts ?? []} getKey={(account) => account.id} columns={7} >{(account) => <TableRow key={account.id}><TableCell><div className="account-identity"><strong title={account.name}>{account.name}</strong><small title={account.identity}>{account.identity}</small></div>
         <label className="check-field account-enabled"><CheckboxField  checked={account.enabled} aria-label={`${account.enabled ? '停用' : '启用'}账号 ${account.name}`} disabled={busy !== null || editing !== undefined}
           onChange={(event) => void perform(account.id, () => accounts.save({ id: account.id, name: account.name, identity: account.identity, apiKey: '', concurrency: account.concurrency, enabled: event.target.checked }))} />{account.enabled ? '已启用' : '已停用'}</label></TableCell>
         <TableCell><span className="account-key-hint">{account.keyHint}</span><small>{account.queue ? (keyTypeLabels.get(account.queue.apiKeyType) ?? account.queue.apiKeyType) : '类型未同步'}</small></TableCell>
@@ -118,8 +118,7 @@ export function AccountsPanel({ onDirty, onNotice, renderWorkflows }: {
           <Button variant="ghost" size="icon" title="编辑账号" aria-label="编辑账号" disabled={editing !== undefined || busy !== null} onClick={() => setEditing(account)}><FontAwesomeIcon icon={faPen} /></Button>
           <Button className="account-delete-action" variant="ghost" size="icon" title="删除账号" aria-label="删除账号" disabled={busy !== null || editing !== undefined} onClick={async () => {
             if ((await confirmAction(`删除账号「${account.name}」及本地加密 Key？不会取消远端任务。`))) void perform(account.id, () => accounts.remove(account.id))
-          }}><FontAwesomeIcon icon={faTrash} /></Button></div></TableCell></TableRow>)}
-    </TableBody></Table>{pool?.accounts.length === 0 && <div className="management-empty">暂无账号</div>}</div>
+          }}><FontAwesomeIcon icon={faTrash} /></Button></div></TableCell></TableRow>}</VirtualTableBody></Table>{pool?.accounts.length === 0 && <div className="management-empty">暂无账号</div>}</div>
       {editing !== undefined && <AccountForm key={editing?.id ?? 'new'} account={editing} onDirty={onDirty} onClose={() => setEditing(undefined)} onSave={async (input) => {
         const next = await accounts.save(input)
         const saved = next.accounts.find((entry) => entry.identity === input.identity)

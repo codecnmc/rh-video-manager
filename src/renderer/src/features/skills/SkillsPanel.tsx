@@ -1,3 +1,4 @@
+import { VirtualList } from '@/components/ui/virtual-list'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
@@ -36,12 +37,12 @@ export function SkillsPanel({ onNotice }: { onNotice: (message: string) => void 
   }
   return <section className="management-page skills-page"><div className="management-toolbar"><h2>Skill</h2><span className="muted">内置技能 · {skills.length}</span></div>
     {error && <p className="field-error" role="alert">{error}</p>}
-    <div className="skills-grid">{skills.map((skill) => <article className="skill-card" key={skill.id} aria-labelledby={`skill-title-${skill.id}`}>
+    <VirtualList className="skills-grid" items={skills} getKey={(skill) => skill.id} minItemWidth={300} estimateSize={240}>{(skill) => <article className="skill-card" key={skill.id} aria-labelledby={`skill-title-${skill.id}`}>
       <h3 id={`skill-title-${skill.id}`}><FontAwesomeIcon icon={faWandMagicSparkles} />{skill.title}</h3>
       <p className="skill-card-id"><span className="sr-only">技能标识：</span>{skill.id}</p>
       <p className="skill-card-scope"><span className="sr-only">范围：</span>{skill.scope}</p>
       {skill.id === 'jianying-draft-editor' && <p className="skill-card-dependency">运行依赖：Python 与 pyJianYingDraft 需另行配置，未打包</p>}
       <div className="skill-card-actions"><Button disabled={busy || installed.isPending || installed.data?.includes(skill.id)} onClick={() => void act(true, skill.id)}><FontAwesomeIcon icon={faFileImport} />{installed.isPending ? '检测中…' : installed.data?.includes(skill.id) ? '已安装' : '导入 Codex'}</Button>
         <Button variant="outline" disabled={busy} onClick={() => void act(false, skill.id)}><FontAwesomeIcon icon={faDownload} />导出技能目录</Button></div>
-    </article>)}</div></section>
+    </article>}</VirtualList></section>
 }

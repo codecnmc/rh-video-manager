@@ -1,6 +1,7 @@
+import { VirtualTableBody } from '@/components/ui/virtual-table-body'
 import { SelectOption } from '@/components/ui/select-field'
 import { SelectField } from '@/components/ui/select-field'
-import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from '@/components/ui/table'
+import { Table, TableHeader, TableRow, TableHead, TableCell } from '@/components/ui/table'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
@@ -30,8 +31,7 @@ export function ProductionTasks({ projects, onSelect, onNotice }: {
     <div className="queue-toolbar"><SelectField aria-label="台词任务项目" value={projectId} onChange={(event) => setProjectId(event.target.value)}><SelectOption value="all">全部项目</SelectOption>{projects.map((project) => <SelectOption value={project.id} key={project.id}>{project.name}</SelectOption>)}</SelectField>
       <SelectField aria-label="台词任务状态" value={filter} onChange={(event) => setFilter(event.target.value)}><SelectOption value="all">全部状态</SelectOption>{Object.entries(statuses).map(([value, label]) => <SelectOption value={value} key={value}>{label}</SelectOption>)}</SelectField></div>
     {tasks.error && <p role="alert" className="field-error">{tasks.error.message}</p>}
-    <div className="queue-scroll"><Table className="task-table"><TableHeader><TableRow><TableHead>台词</TableHead><TableHead>项目 / 草稿</TableHead><TableHead>状态</TableHead><TableHead>引擎</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>
-      {visible.map((take) => {
+    <div className="queue-scroll"><Table className="task-table"><TableHeader><TableRow><TableHead>台词</TableHead><TableHead>项目 / 草稿</TableHead><TableHead>状态</TableHead><TableHead>引擎</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><VirtualTableBody items={visible} getKey={(take) => take.id} columns={5} resetKey={`${projectId}/${filter}`}>{(take) => {
         const project = projects.find((item) => item.id === take.projectId)
         return <TableRow key={take.id}><TableCell title={take.line.text}>{take.line.character || '台词'}<small className="queue-project-name">{take.id.slice(0, 8)}</small></TableCell>
           <TableCell>{project?.videoDrafts.find((draft) => draft.id === take.draftId)?.title ?? '草稿不可用'}<small className="queue-project-name">{project?.name}</small></TableCell>
@@ -42,7 +42,6 @@ export function ProductionTasks({ projects, onSelect, onNotice }: {
               void desktop().cancelDialogue({ projectId: take.projectId, draftId: take.draftId, takeId: take.id })
                 .then(unwrap).then(() => tasks.refetch()).catch((failure: unknown) => onNotice(failure instanceof Error ? failure.message : '取消失败')).finally(() => setBusy(false))
             }}><FontAwesomeIcon icon={faStop} /></Button></div></TableCell></TableRow>
-      })}
-    </TableBody></Table>{!visible.length && <div className="queue-empty">{tasks.isFetching ? '读取中' : tasks.error ? '台词任务不可用' : '暂无符合条件的台词任务'}</div>}</div>
+      }}</VirtualTableBody></Table>{!visible.length && <div className="queue-empty">{tasks.isFetching ? '读取中' : tasks.error ? '台词任务不可用' : '暂无符合条件的台词任务'}</div>}</div>
   </section>
 }

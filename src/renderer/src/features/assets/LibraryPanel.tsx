@@ -1,5 +1,5 @@
 import { desktop, unwrap } from '@/shared/lib/desktop'
-import { useCallback, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { faPlus, faFileImport, faPen, faTrash, faBoxArchive, faRotateLeft, faFolderOpen, faCopy, faRotateRight, faArrowLeft, faArrowRight, faArrowUp, faFolderPlus, faFolder, faScissors, faPaste } from '@fortawesome/free-solid-svg-icons'
 import type { Asset, AssetCategory, AssetFilter } from '@contracts/assets'
@@ -62,9 +62,11 @@ export function LibraryPanel({ projectId, projects, onNotice, onDirty }: {
   const selection = assets.filter((asset) => selected.includes(asset.id))
   const single = selection.length === 1 ? selection[0] : undefined
   const visibleSelection = selection.map((asset) => asset.id)
+  const marqueeContext = useMemo(() => JSON.stringify([projectId, scope, category, kind, search, archived, assets.map((asset) => [asset.id, asset.updatedAt]), categories]),
+    [projectId, scope, category, kind, search, archived, assets, categories])
   const marquee = useLibraryMarquee({ selected: visibleSelection, onSelect: setSelected,
     disabled: busy || library.assets.isPending || !!editor || !!preview || moving || !!categoryEditor,
-    contextKey: JSON.stringify([projectId, scope, category, kind, search, archived, assets.map((asset) => [asset.id, asset.updatedAt]), categories])
+    contextKey: marqueeContext
   })
   const folders = categories.filter((folder) => folder.parentId === (selectedCategory?.id ?? null) && (!search.trim() || folder.name.toLowerCase().includes(search.trim().toLowerCase())))
   const breadcrumbs: AssetCategory[] = []

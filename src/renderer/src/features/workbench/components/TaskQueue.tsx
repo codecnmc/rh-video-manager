@@ -1,8 +1,10 @@
 import { SelectOption } from '@/components/ui/select-field'
 import { confirmAction } from '@/components/ui/confirmation'
 import { SelectField } from '@/components/ui/select-field'
-import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from '@/components/ui/table'
-import { useState, type ReactNode } from 'react'
+import { Table, TableHeader, TableRow, TableHead, TableCell } from '@/components/ui/table'
+import { useMemo, useState, type ReactNode } from 'react'
+import { VirtualTableBody } from '@/components/ui/virtual-table-body'
+import { ListPagination, useListPage } from '@/components/ui/virtual-list'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import type { QueueCommand } from '@contracts/generation'
 import { faPause, faPlay, faAnglesUp, faAnglesDown, faStop, faPlugCircleXmark, faEye, faRotateRight, faFileLines, faUnlock, faCheck } from '@fortawesome/free-solid-svg-icons'
@@ -26,7 +28,7 @@ function queueLabel(task: PreviewSnapshot) {
   if (['success', 'failed', 'cancelled'].includes(status)) return statusLabels[status]
   if (task.cancelState === 'rejected') return '取消被拒绝'
   if (task.cancelState === 'uncertain') return '取消结果不明'
-  if (task.cancelState === 'requested') return '取消已受理·待确认'
+  if (task.cancelState === 'requested') return '已取消'
   return statusLabels[task.remoteStatus]
 }
 
@@ -40,12 +42,20 @@ export function TaskQueue({ tasks, projects, actions, loading, error, onReload, 
   const batch = useTaskBatch(onReload, onNotice)
   const actionBusy = pending !== null || batch.busy
   const projectId = projects.some((project) => project.id === selectedProject) ? selectedProject : 'all'
-  const scoped = tasks.filter((task) => projectId === 'all' || task.projectId === projectId)
-  const counts = summarizeQueue(scoped)
-  const visible = scoped.filter((task) => filter === 'all' || queueStatus(task) === filter)
+  const scoped = useMemo(() => tasks.filter((task) => projectId === 'all' || task.projectId === projectId), [tasks, projectId])
+  const counts = useMemo(() => summarizeQueue(scoped), [scoped])
+  const visible = useMemo(() => scoped.filter((task) => filter === 'all' || queueStatus(task) === filter), [scoped, filter])
+  const paging = useListPage(visible, `${projectId}/${filter}`)
   const selectable = visible.filter((task) => task.taskId && !['success', 'failed', 'cancelled'].includes(queueStatus(task)))
   const chosen = selectable.filter((task) => batch.selected.includes(task.id))
-  const waiting = tasks.filter((task) => task.localQueue).sort((a, b) => a.localQueue!.order - b.localQueue!.order)
+  const projectIndex = useMemo(() => new Map(projects.map((project) => [project.id, { project, drafts: new Map(project.videoDrafts.map((draft) => [draft.id, draft])) }])), [projects])
+  const waitingIndex = useMemo(() => {
+    const queues = new Map<string, PreviewSnapshot[]>()
+    for (const task of tasks) if (task.localQueue) { const queue = queues.get(task.accountId) ?? []; queue.push(task); queues.set(task.accountId, queue) }
+    const positions = new Map<string, { position: number; total: number }>()
+    for (const queue of queues.values()) queue.sort((a, b) => a.localQueue!.order - b.localQueue!.order).forEach((task, index) => positions.set(task.id, { position: index + 1, total: queue.length }))
+    return positions
+  }, [tasks])
   async function control(task: PreviewSnapshot, action: QueueCommand['action']) {
     if (action === 'resume' && !await confirmAction('继续本地排队？有空位后将按入队时的内容自动上传并付费生成。')) return
     if (action === 'cancel' && !await confirmAction('取消本地等待？此任务将不再提交到 RunningHub。')) return
@@ -102,11 +112,11 @@ export function TaskQueue({ tasks, projects, actions, loading, error, onReload, 
       <Button variant="ghost" disabled={actionBusy} onClick={() => batch.setSelected([])}>取消选择</Button></div>}
     {error && <p className="field-error" role="alert">{error}</p>}
     <div className="queue-scroll"><Table className="task-table video-task-table"><TableHeader><TableRow><TableHead scope="col" className="queue-selection"><CheckboxField aria-label="选择当前筛选下全部未结束任务" disabled={actionBusy || !selectable.length} checked={selectable.length > 0 && chosen.length === selectable.length} onChange={(event) => batch.setSelected(event.target.checked ? selectable.map((task) => task.id) : [])} /></TableHead><TableHead scope="col">任务 ID</TableHead><TableHead scope="col">项目 / 视频草稿</TableHead><TableHead scope="col">成片时长</TableHead><TableHead scope="col">状态</TableHead><TableHead scope="col">预览</TableHead><TableHead scope="col">操作</TableHead></TableRow></TableHeader>
-      <TableBody>{visible.map((task) => {
-        const project = projects.find((item) => item.id === task.projectId)
-        const draft = project?.videoDrafts.find((item) => item.id === task.draftId)
-        const queue = waiting.filter((item) => item.accountId === task.accountId)
-        const position = queue.findIndex((item) => item.id === task.id) + 1
+      <VirtualTableBody items={paging.rows} getKey={(task) => task.id} columns={7} paginate={false} resetKey={`${projectId}/${filter}/${paging.page}/${paging.size}`}>{(task) => {
+        const indexed = projectIndex.get(task.projectId)
+        const project = indexed?.project
+        const draft = indexed?.drafts.get(task.draftId)
+        const { position, total } = waitingIndex.get(task.id) ?? { position: 0, total: 0 }
         const terminal = ['success', 'failed', 'cancelled'].includes(queueStatus(task))
         return <TableRow key={task.id}><TableCell className="queue-selection"><CheckboxField aria-label={`选择任务 ${task.taskId || task.id}`} disabled={actionBusy || terminal || !task.taskId} checked={chosen.some((item) => item.id === task.id)} onChange={(event) => batch.setSelected((current) => event.target.checked ? [...current, task.id] : current.filter((id) => id !== task.id))} /></TableCell><TableCell className="task-id" title={task.taskId || task.id}>{task.taskId || (task.localQueue ? '本地等待' : task.remoteStatus === 'cancelled' ? '未提交' : '尚未取得远端 ID')}<small>{task.provider === 'comfyui' ? `ComfyUI · ${task.sourceName ?? '本地来源'}` : 'RunningHub'}</small></TableCell><TableCell title={`${project?.name ?? '项目不可用'} / ${draft?.title ?? '草稿不可用'}`}>{draft?.title ?? '草稿不可用'}<small className="queue-project-name">{project?.name ?? '项目不可用'}</small></TableCell>
           <TableCell className="queue-duration-cell"><TaskDuration task={task} /></TableCell>
@@ -114,16 +124,16 @@ export function TaskQueue({ tasks, projects, actions, loading, error, onReload, 
             {(task.notice || task.stage || task.manualCancellationConfirmedAt || task.localReservationReleasedAt || task.cancelState !== 'none') && <details className="queue-status-details"><summary>详情</summary>
               {task.manualCancellationConfirmedAt && <p>最后远端状态：{statusLabels[task.remoteStatus]} · 人工确认非平台回执，不代表退款</p>}
               {(task.notice || task.stage) && <p>{task.notice || task.stage}</p>}
-              {task.localReservationReleasedAt && <p>已解除本地占位 · 远端状态独立核对</p>}
+              {task.localReservationReleasedAt && <p>{task.cancelState === 'requested' ? '取消已受理 · 已解除本地占位，不再自动核实' : '已解除本地占位 · 不代表远端已取消'}</p>}
               {!terminal && task.cancelState !== 'none' && <p>{task.cancelState === 'requested' ? '取消已受理，正在核对远端终态；不保证退款' : task.cancelState === 'requesting' ? '正在请求取消' : '取消异常待核对'}</p>}
             </details>}</div>
-            <small className="queue-status-timing">{task.localQueue ? `账号队列 · 第 ${position}/${queue.length} 位` : <TaskTiming task={task} />}</small></TableCell>
+            <small className="queue-status-timing">{task.localQueue ? `账号队列 · 第 ${position}/${total} 位` : <TaskTiming task={task} />}</small></TableCell>
           <TableCell className="muted">{task.draft ? '低清已就绪' : task.sampling ? terminal || task.cancelState === 'requested' ? '采样已保存' : '采样中' : terminal ? '无采样' : '等待预览'}{task.final ? ' · 成片已就绪' : task.resultVideos?.length ? ' · 有未分类输出' : ''}</TableCell>
           <TableCell><fieldset className="queue-action-fieldset" disabled={batch.busy}><div className="button-row"><Button variant="ghost" size="icon" title="查看预览" aria-label="查看预览" disabled={!draft} onClick={() => onSelect(task)}><FontAwesomeIcon icon={faEye} /></Button>
             {task.localQueue ? <>
               <Button variant="ghost" size="icon" disabled={actionBusy} title={task.localQueue.paused ? '继续排队' : '暂停排队'} aria-label={task.localQueue.paused ? '继续排队' : '暂停排队'} onClick={() => void control(task, task.localQueue?.paused ? 'resume' : 'pause')}><FontAwesomeIcon icon={task.localQueue.paused ? faPlay : faPause} /></Button>
               <Button variant="ghost" size="icon" disabled={actionBusy || position === 1} title="移到队首" aria-label="移到队首" onClick={() => void control(task, 'first')}><FontAwesomeIcon icon={faAnglesUp} /></Button>
-              <Button variant="ghost" size="icon" disabled={actionBusy || position === queue.length} title="移到队尾" aria-label="移到队尾" onClick={() => void control(task, 'last')}><FontAwesomeIcon icon={faAnglesDown} /></Button>
+              <Button variant="ghost" size="icon" disabled={actionBusy || position === total} title="移到队尾" aria-label="移到队尾" onClick={() => void control(task, 'last')}><FontAwesomeIcon icon={faAnglesDown} /></Button>
               <Button variant="ghost" size="icon" disabled={actionBusy} title="取消本地等待" aria-label="取消本地等待" onClick={() => void control(task, 'cancel')}><FontAwesomeIcon icon={faStop} /></Button>
             </> : <>
             {canResolveTask(task) && <Button variant="ghost" size="icon" title="人工确认远端已取消" aria-label="人工确认远端已取消" disabled={actionBusy} onClick={() => void batch.run([task], 'confirm')}><FontAwesomeIcon icon={faCheck} /></Button>}
@@ -136,6 +146,7 @@ export function TaskQueue({ tasks, projects, actions, loading, error, onReload, 
               if ((await confirmAction('仅移除本地监听，远端任务将继续运行。确定移除？'))) void onDisconnect(task.id).catch(() => onNotice('移除监听失败'))
             }}><FontAwesomeIcon icon={faPlugCircleXmark} /></Button></>}</div></fieldset></TableCell>
         </TableRow>
-      })}</TableBody></Table>{visible.length === 0 && <div className="queue-empty">{loading ? '正在读取任务' : error ? '任务列表暂不可用' : tasks.length ? '没有符合条件的任务' : '暂无生成任务'}</div>}</div>
+      }}</VirtualTableBody></Table>{visible.length === 0 && <div className="queue-empty">{loading ? '正在读取任务' : error ? '任务列表暂不可用' : tasks.length ? '没有符合条件的任务' : '暂无生成任务'}</div>}</div>
+    <ListPagination {...paging} disabled={actionBusy} />
   </section>
 }

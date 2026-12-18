@@ -1,3 +1,4 @@
+import { VirtualTableBody } from '@/components/ui/virtual-table-body'
 import { useState } from 'react'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { faArrowLeft, faChevronLeft, faChevronRight, faRotateRight } from '@fortawesome/free-solid-svg-icons'
@@ -6,7 +7,7 @@ import type { TaskConsumption } from '@contracts/consumption'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { SelectField, SelectOption } from '@/components/ui/select-field'
-import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from '@/components/ui/table'
+import { Table, TableHeader, TableRow, TableHead, TableCell } from '@/components/ui/table'
 import { useConsumption } from './use-consumption'
 import { pointsPerSecond, consumptionSeconds } from './consumption-metrics'
 
@@ -84,7 +85,7 @@ export function ConsumptionDetails({ accounts, onBack }: { accounts: Account[]; 
       <TableHead scope="col" className="consumption-number" title="视频时长及每视频秒积分消耗；时长取提交快照">视频时长 / 单价</TableHead>
       <TableHead scope="col" className="consumption-number" title="平台运行时长及每运行秒积分消耗">运行时长 / 单价</TableHead>
       <TableHead scope="col" className="consumption-number" title="平台 chargedPoint 返回的任务积分消耗">消耗积分</TableHead><TableHead scope="col">费用查询</TableHead>
-    </TableRow></TableHeader><TableBody>{visible.map((entry) => <TableRow key={entry.id}>
+    </TableRow></TableHeader><VirtualTableBody items={visible} getKey={(entry) => entry.id} columns={7} paginate={false} resetKey={`${currentPage}-${accountId}-${projectId}-${from}-${to}`}>{(entry) => <TableRow key={entry.id}>
       <TableCell><ConsumptionTime value={entry.submittedAt} /></TableCell>
       <TableCell><strong className="consumption-task-title" title={entry.title}>{entry.title}</strong><small className="consumption-project-name" title={`${projectName(entry.projectId)} · ${entry.projectId}`}>{projectName(entry.projectId)}</small><small>{entry.taskId}</small></TableCell>
       <TableCell><span className="consumption-account-name" title={`${accountName(entry.accountId)} · ${entry.accountId}`}>{accountName(entry.accountId)}</span><small>{entry.workflowId}</small></TableCell>
@@ -93,7 +94,7 @@ export function ConsumptionDetails({ accounts, onBack }: { accounts: Account[]; 
       <TableCell className="consumption-number"><div className="consumption-points"><ConsumptionAmount consumption={entry.consumption} field="points" /><small>积分</small></div></TableCell>
       <TableCell><div className="consumption-query"><Button variant="ghost" size="icon" title="查询原任务费用（不会重新生成）" aria-label={`查询 ${entry.title} 费用`} disabled={busy} onClick={() => void refresh([entry.id])}><FontAwesomeIcon icon={faRotateRight} spin={busy && consumption.refresh.variables?.includes(entry.id)} /></Button>
         {entry.consumption ? <ConsumptionTime value={entry.consumption.checkedAt} /> : <span className="muted">未查询</span>}</div></TableCell>
-    </TableRow>)}</TableBody></Table>
+    </TableRow>}</VirtualTableBody></Table>
       {!consumption.isPending && !consumption.error && entries.length === 0 && !invalidRange && <div className="management-empty">暂无成功任务消费记录</div>}
       {consumption.isPending && <div className="management-empty">正在读取消费明细</div>}
     </div>

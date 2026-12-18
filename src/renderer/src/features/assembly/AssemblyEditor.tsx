@@ -1,3 +1,4 @@
+import { VirtualList } from '@/components/ui/virtual-list'
 import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -319,7 +320,7 @@ export function AssemblyEditor(props: EditorProps) {
       }} selected={inspector === 'clip' ? clip?.id : undefined} selectedSound={selectedSound} onSelectSound={(id) => { setSoundSelection({ versionId: version.id, id }); setSourceId(null); setInspector('sounds') }} zoom={zoom} position={position} onSeek={seek} onSelect={(id) => { setSoundSelection(null); setSourceId(null); editor.setSelected(id); setInspector('clip') }} />
       <footer className="assembly-timeline-footer"><span>{version.clips.length} 个片段 · {timecode(totalDuration(version))}</span><span>原片保留 · 非破坏性编辑</span></footer>
     </section>
-    {switching && <Dialog title="切换排片工程" className="assembly-switch-dialog" onClose={() => setSwitching(false)}><Input autoFocus aria-label="搜索排片工程" placeholder="搜索集数或工程名称" value={episodeSearch} onChange={(event) => setEpisodeSearch(event.target.value)} /><div className="assembly-quick-results">{ordered.filter((item) => `${item.episode ?? ''} ${item.title}`.toLowerCase().includes(episodeSearch.trim().toLowerCase())).map((item) => <Button variant="ghost" key={item.id} disabled={locked} onClick={() => { if (item.id === props.document.id) setSwitching(false); else void navigate(() => { setSwitching(false); props.onOpen(item) }) }}>{item.episode === null ? '未分集' : `第 ${item.episode} 集`} · {item.title}</Button>)}</div></Dialog>}
+    {switching && <Dialog title="切换排片工程" className="assembly-switch-dialog" onClose={() => setSwitching(false)}><Input autoFocus aria-label="搜索排片工程" placeholder="搜索集数或工程名称" value={episodeSearch} onChange={(event) => setEpisodeSearch(event.target.value)} /><VirtualList className="assembly-quick-results" items={ordered.filter((item) => `${item.episode ?? ''} ${item.title}`.toLowerCase().includes(episodeSearch.trim().toLowerCase()))} getKey={(item) => item.id} estimateSize={46} resetKey={episodeSearch}>{(item) => <Button variant="ghost" key={item.id} disabled={locked} onClick={() => { if (item.id === props.document.id) setSwitching(false); else void navigate(() => { setSwitching(false); props.onOpen(item) }) }}>{item.episode === null ? '未分集' : `第 ${item.episode} 集`} · {item.title}</Button>}</VirtualList></Dialog>}
     {exportSettingsOpen && <AssemblyExportSettings initial={exportOptions} onClose={() => setExportSettingsOpen(false)} onConfirm={(configuration) => {
       setExportOptions(configuration); setExportSettingsOpen(false); void exportVideo(configuration)
     }} />}

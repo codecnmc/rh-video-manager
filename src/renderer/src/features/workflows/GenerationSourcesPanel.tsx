@@ -1,3 +1,4 @@
+import { VirtualList } from '@/components/ui/virtual-list'
 import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -76,7 +77,7 @@ export function GenerationSourcesPanel({ onDirty, onNotice, onBack }: { onDirty:
             <Button variant="outline" size="small" onClick={() => form.setValue('sources', [...local, { id: crypto.randomUUID(), name: '', address: 'http://127.0.0.1:8188', enabled: true, workflows: [] }], { shouldDirty: true })}><FontAwesomeIcon icon={faPlus} />添加连接</Button></div>
           <div className="generation-source-list">
             {!local.length && <div className="generation-empty"><FontAwesomeIcon icon={faServer} /><strong>尚未添加 ComfyUI</strong><p>一个连接可管理多个工作流，<br />支持视频、声音克隆与音色设计。</p></div>}
-            {local.map((source, index) => <article key={source.id} className={`generation-source-card ${!source.enabled ? 'is-disabled' : ''}`}>
+            <VirtualList items={local} getKey={(source) => source.id} estimateSize={560}>{(source, index) => <article key={source.id} className={`generation-source-card ${!source.enabled ? 'is-disabled' : ''}`}>
               <div className="generation-source-card-heading"><strong>{source.name || '新来源'}</strong><div className="button-row"><label className="check-field"><CheckboxField checked={source.enabled} onChange={(event) => form.setValue(`sources.${index}.enabled`, event.target.checked, { shouldDirty: true })} />启用</label>
                 <Button variant="ghost" size="icon" className="generation-remove" title="移除来源" aria-label={`移除来源 ${source.name || index + 1}`} onClick={async () => {
                   if (!await confirmAction(`移除 ComfyUI 来源「${source.name}」及引用它的路由规则？`)) return
@@ -94,7 +95,7 @@ export function GenerationSourcesPanel({ onDirty, onNotice, onBack }: { onDirty:
               })}><FontAwesomeIcon icon={faPlus} />导入工作流</Button></div>
               <p className="muted">请在 ComfyUI 中导出 API 格式。普通保存的画布 JSON 不能直接执行。</p>
               {!source.workflows?.length && <p className="muted">可以先保存地址、测试连接，再添加工作流。</p>}
-              {(source.workflows ?? []).map((definition, workflowIndex) => <div className="generation-local-workflow" key={definition.id}>
+              <VirtualList items={(source.workflows ?? [])} getKey={(definition) => definition.id} estimateSize={240}>{(definition, workflowIndex) => <div className="generation-local-workflow" key={definition.id}>
                 <label htmlFor={`local-workflow-name-${definition.id}`}>工作流名称<Input id={`local-workflow-name-${definition.id}`} {...form.register(`sources.${index}.workflows.${workflowIndex}.name`)} /></label>
                 <label htmlFor={`local-workflow-kind-${definition.id}`}>用途<SelectField id={`local-workflow-kind-${definition.id}`} value={definition.purpose ?? (definition.kind === 'video' ? 'video' : 'audio')} onChange={(event) => {
                   const purpose = event.target.value
@@ -112,7 +113,7 @@ export function GenerationSourcesPanel({ onDirty, onNotice, onBack }: { onDirty:
                   form.setValue(`sources.${index}.workflows`, source.workflows?.filter((item) => item.id !== definition.id) ?? [], { shouldDirty: true })
                   form.setValue('rules', rules.filter((rule) => rule.target.kind !== 'comfyui' || rule.target.workflowId !== definition.id), { shouldDirty: true })
                 }}><FontAwesomeIcon icon={faTrash} /></Button></div></div>
-              </div>)}</div>
+              </div>}</VirtualList></div>
               <div className="generation-source-card-footer"><span className="muted">连接检测不会生成视频</span><Button variant="outline" size="small" onClick={() => void perform(async () => {
                 setTestingId(source.id)
                 try {
@@ -123,14 +124,14 @@ export function GenerationSourcesPanel({ onDirty, onNotice, onBack }: { onDirty:
                 } finally { setTestingId(null) }
               })}><FontAwesomeIcon icon={testingId === source.id ? faCircleNotch : faPlug} spin={testingId === source.id} />{testingId === source.id ? '检测中' : '测试连接'}</Button></div>
               {report[source.id] && <p className={`generation-connection-result ${report[source.id]?.ready ? 'is-ready' : 'needs-attention'}`} role="status">{report[source.id]?.text}</p>}
-            </article>)}
+            </article>}</VirtualList>
           </div>
         </section>
         <section className="generation-config-section generation-rules-section" aria-labelledby="generation-rules-heading">
           <div className="generation-section-heading"><div><h3 id="generation-rules-heading"><FontAwesomeIcon icon={faRoute} />自动路由规则<span className="generation-count">{rules.length}</span></h3><p>按顺序匹配，第一条命中的规则生效。</p></div><Button variant="outline" size="small" onClick={() => form.setValue('rules', [...rules, { id: crypto.randomUUID(), name: `规则 ${rules.length + 1}`, enabled: true, resolution: 'all', target: { kind: 'rh' } }], { shouldDirty: true })}><FontAwesomeIcon icon={faPlus} />添加规则</Button></div>
           <div className="generation-rule-list">
             {!rules.length && <div className="generation-empty"><FontAwesomeIcon icon={faRoute} /><strong>默认使用 RunningHub</strong><p>添加规则后，可将不同分辨率的任务<br />分配给 ComfyUI 或指定 RH 工作流。</p></div>}
-            {rules.map((rule, index) => <div key={rule.id} className={`generation-rule-row ${!rule.enabled ? 'is-disabled' : ''}`}>
+            <VirtualList items={rules} getKey={(rule) => rule.id} estimateSize={180}>{(rule, index) => <div key={rule.id} className={`generation-rule-row ${!rule.enabled ? 'is-disabled' : ''}`}>
               <span className="generation-rule-order" title={`优先级 ${index + 1}`}>{String(index + 1).padStart(2, '0')}</span>
               <label className="generation-rule-name" htmlFor={`rule-name-${rule.id}`}>规则名称<Input id={`rule-name-${rule.id}`} {...form.register(`rules.${index}.name`)} /></label>
               <label className="generation-rule-resolution" htmlFor={`rule-resolution-${rule.id}`}>分辨率<SelectField id={`rule-resolution-${rule.id}`} value={rule.resolution} onChange={(event) => form.setValue(`rules.${index}.resolution`, routingSettingsSchema.shape.rules.element.shape.resolution.parse(event.target.value), { shouldDirty: true })}>{['all', '480P', '720P', '1080P'].map((value) => <SelectOption key={value} value={value}>{value === 'all' ? '全部分辨率' : value}</SelectOption>)}</SelectField></label>
@@ -140,7 +141,7 @@ export function GenerationSourcesPanel({ onDirty, onNotice, onBack }: { onDirty:
                 <Button variant="ghost" size="icon" disabled={index === rules.length - 1} title="降低优先级" aria-label={`下移规则 ${index + 1}`} onClick={() => moveRule(index, 1)}><FontAwesomeIcon icon={faArrowDown} /></Button>
                 <Button variant="ghost" size="icon" className="generation-remove" title="移除规则" aria-label={`移除规则 ${rule.name || index + 1}`} onClick={() => form.setValue('rules', rules.filter((item) => item.id !== rule.id), { shouldDirty: true })}><FontAwesomeIcon icon={faTrash} /></Button></div></div>
               {form.formState.errors.rules?.[index]?.name && <p className="field-error generation-rule-error">{form.formState.errors.rules?.[index]?.name?.message}</p>}
-            </div>)}
+            </div>}</VirtualList>
           </div>
           <div className="generation-routing-summary"><strong>视频路由顺序</strong><p><span>指定工作流</span><span>匹配规则</span><span>默认 RH</span></p><small>命中 ComfyUI 后，实例繁忙时继续排队；后续规则仅匹配前面未命中的任务。声音克隆、音色设计在工作流列表中分别打开运行。</small></div>
         </section>

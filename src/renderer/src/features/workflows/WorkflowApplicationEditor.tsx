@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import Sortable from 'sortablejs'
+import { VirtualList } from '@/components/ui/virtual-list'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { faGripLines, faCheck, faArrowLeft } from '@fortawesome/free-solid-svg-icons'
 import type { Workflow, WorkflowApplication } from '@contracts/workflows'
@@ -18,39 +18,16 @@ export function WorkflowApplicationEditor({ workflow, onSave, onCancel, onDirty 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [announcement, setAnnouncement] = useState('')
-  const list = useRef<HTMLDivElement>(null)
+  const dragging = useRef<{ key: string; keys: string[] } | null>(null)
+  const [draggedKey, setDraggedKey] = useState<string>()
   const suppressClickUntil = useRef(0)
   const changed = JSON.stringify(fields) !== JSON.stringify(workflow.application?.fields ?? [])
   useEffect(() => { onDirty(changed) }, [changed, onDirty])
-  useEffect(() => {
-    if (!list.current) return
-    let initialKeys: string[] = []
-    const scrollContainer = list.current
-    const sortable = Sortable.create(scrollContainer, {
-      animation: 150, disabled: busy, draggable: '.workflow-field-row', handle: '.workflow-field-grip',
-      delay: 150, delayOnTouchOnly: true, touchStartThreshold: 4,
-      ghostClass: 'workflow-field-ghost', chosenClass: 'workflow-field-chosen',
-      // Chromium 原生拖拽依赖浏览器滚动，嵌套列表中不稳定；统一使用库的拖拽和滚动实现。
-      forceFallback: true, fallbackOnBody: true, fallbackTolerance: 4, fallbackClass: 'workflow-field-floating',
-      forceAutoScrollFallback: true, scroll: scrollContainer, bubbleScroll: false, scrollSensitivity: 64, scrollSpeed: 12,
-      onStart: () => { initialKeys = Array.from(list.current?.children ?? []).map((child) => (child as HTMLElement).dataset.fieldKey ?? ''); suppressClickUntil.current = Infinity },
-      onEnd: ({ oldIndex, newIndex, item, from }) => {
-        suppressClickUntil.current = Date.now() + 250
-        // 恢复 Sortable 改动的 DOM，再让 React 根据字段状态重排，保持选中项和输入值一致。
-        const siblings = Array.from(from.children).filter((child) => child !== item)
-        if (oldIndex !== undefined) from.insertBefore(item, siblings[oldIndex] ?? null)
-        if (oldIndex === undefined || newIndex === undefined || oldIndex === newIndex) return
-        setFields((current) => {
-          if (current.length !== initialKeys.length || current.some((field, index) => field.key !== initialKeys[index])) return current
-          const next = [...current]; const moved = next.splice(oldIndex, 1)[0]
-          if (!moved) return current
-          next.splice(newIndex, 0, moved); return next
-        })
-        setAnnouncement(`字段已移至第 ${newIndex + 1} 项`)
-      }
-    })
-    return () => { sortable.destroy(); suppressClickUntil.current = 0 }
-  }, [busy])
+  function finishDrag() {
+    dragging.current = null
+    setDraggedKey(undefined)
+    suppressClickUntil.current = Date.now() + 250
+  }
   const update = (key: string, patch: Partial<WorkflowApplication['fields'][number]>) => setFields((current) => current.map((field) => field.key === key ? { ...field, ...patch } : field))
   const moveTo = (key: string, target: number) => {
     setFields((current) => {
@@ -74,13 +51,26 @@ export function WorkflowApplicationEditor({ workflow, onSave, onCancel, onDirty 
   }}><header className="workflow-editor-intro"><div><h3>编辑快捷应用</h3><p className="muted">拖动左侧字段排序，点击字段编辑。固定参数隐藏后仍会正常提交。</p></div><span className="workflow-edit-state">{changed ? '有未保存修改' : '未修改'}</span></header>
     {workflow.application?.needsReview && <p className="field-error" role="alert">线上输入已变化，请复核字段和默认值后保存。</p>}
     <fieldset className="workflow-editor-body" disabled={busy}><aside className="workflow-field-sidebar"><header><strong>字段列表 <span>{fields.length}</span></strong><small>拖动手柄调整顺序</small></header>
-      <div className="workflow-field-list" ref={list}>{fields.map((field, index) => <div className={`workflow-field-row ${field.key === activeKey ? 'active' : ''}`} key={field.key} data-field-key={field.key}>
-        <Button variant="unstyled" className="workflow-field-grip" aria-label={`拖动排序 ${field.label}`} title="拖动排序；键盘上下方向键移动，Home / End 移到首尾" onKeyDown={(event) => {
+      <VirtualList className="workflow-field-list" items={fields} getKey={(field) => field.key} activeKey={activeKey} pinnedKey={draggedKey} disabled={busy || Boolean(draggedKey)} estimateSize={60}>{(field, index) => <div className={`workflow-field-row ${field.key === activeKey ? 'active' : ''}`} key={field.key} data-field-key={field.key}
+        onDragOver={(event) => { if (dragging.current && !busy) event.preventDefault() }} onDrop={(event) => {
+          const source = dragging.current
+          if (!source || busy) return
+          event.preventDefault()
+          if (fields.length === source.keys.length && fields.every((item, index) => item.key === source.keys[index])) moveTo(source.key, index)
+          finishDrag()
+        }}>
+        <Button variant="unstyled" className="workflow-field-grip" draggable={!busy} onDragStart={(event) => {
+          dragging.current = { key: field.key, keys: fields.map((item) => item.key) }
+          setDraggedKey(field.key)
+          event.dataTransfer.setData('application/x-workbench-workflow-field', field.key)
+          event.dataTransfer.effectAllowed = 'move'
+          suppressClickUntil.current = Infinity
+        }} onDragEnd={finishDrag} aria-label={`拖动排序 ${field.label}`} title="拖动排序；键盘上下方向键移动，Home / End 移到首尾" onKeyDown={(event) => {
           const target = event.key === 'ArrowUp' ? index - 1 : event.key === 'ArrowDown' ? index + 1 : event.key === 'Home' ? 0 : event.key === 'End' ? fields.length - 1 : null
           if (target !== null) { event.preventDefault(); if (target >= 0 && target < fields.length) moveTo(field.key, target) }
         }}><FontAwesomeIcon icon={faGripLines} /></Button>
         <Button variant="unstyled" className="workflow-field-select" aria-pressed={field.key === activeKey} onClick={() => { if (Date.now() >= suppressClickUntil.current) setActiveKey(field.key) }}><span className="workflow-field-name"><span className="workflow-field-number">{index + 1}</span><strong title={field.label}>{field.label || '未命名字段'}</strong></span><span className={`workflow-field-badge ${field.visibility}`}>{visibilityLabels[field.visibility]}</span></Button>
-      </div>)}</div>
+      </div>}</VirtualList>
     </aside><section className="workflow-field-settings" aria-label="选中字段设置">{configured && source ? <div className="workflow-settings-content"><header><span className="muted">字段设置 · {activeIndex + 1} / {fields.length}</span><h3>{configured.label || '未命名字段'}</h3><p className="muted">原字段：{source.title}</p></header>
       <label className="parameter-field">显示名称<Input maxLength={150} value={configured.label} onChange={(event) => update(configured.key, { label: event.target.value })} /></label>
       <div className="workflow-editor-field-options"><label className="parameter-field">显示位置<SelectField value={configured.visibility} onChange={(event) => update(configured.key, { visibility: event.target.value as typeof configured.visibility })}><SelectOption value="common">常用输入</SelectOption><SelectOption value="advanced">高级设置</SelectOption>{!media && <SelectOption value="fixed">固定参数（隐藏）</SelectOption>}</SelectField></label>

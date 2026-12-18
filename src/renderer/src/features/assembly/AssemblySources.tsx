@@ -1,3 +1,4 @@
+import { VirtualList } from '@/components/ui/virtual-list'
 import { useEffect, useRef, useState } from 'react'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { faPlus, faRotateRight, faUpload, faMagnifyingGlass, faMusic, faVideo, faTriangleExclamation, faXmark, faCheck } from '@fortawesome/free-solid-svg-icons'
@@ -33,7 +34,7 @@ export function AssemblySources({ assets, loading, error, disabled, importing, s
     <div className="assembly-source-search"><FontAwesomeIcon icon={faMagnifyingGlass} /><Input aria-label="搜索素材" placeholder="搜索名称或标签" value={search} onChange={(event) => setSearch(event.target.value)} /></div>
     <div className="assembly-source-filter"><span>{scope === 'project' ? '项目素材' : scope === 'public' ? '公共素材' : '全部素材'} · {kind === 'video' ? '视频' : '声音'}</span><span>{media.length} 项</span></div>
     {error && <div role="alert" className="field-error">{error}</div>}
-    <div className="assembly-source-list" aria-busy={loading}>{media.map((asset) => <SourceCard key={`${asset.id}-${asset.updatedAt}`} asset={asset} selected={selected === asset.id} used={used.has(asset.id)} disabled={disabled} onSelect={() => onSelect(asset)} onAdd={() => onAdd(asset)} />)}
+    <div className="assembly-source-list" aria-busy={loading}><VirtualList items={media} getKey={(asset) => asset.id} minItemWidth={160} estimateSize={180} resetKey={`${kind}/${scope}/${search}`} activeKey={selected}>{(asset) => <SourceCard key={`${asset.id}-${asset.updatedAt}`} asset={asset} selected={selected === asset.id} used={used.has(asset.id)} disabled={disabled} onSelect={() => onSelect(asset)} onAdd={() => onAdd(asset)} />}</VirtualList>
       {!media.length && <div className="assembly-subtle-empty"><FontAwesomeIcon icon={kind === 'video' ? faVideo : faMusic} /><span>{loading ? '正在读取素材' : search || scope !== 'all' ? '暂无匹配素材' : kind === 'video' ? '暂无视频素材' : '暂无声音素材'}</span>{!loading && !search && scope === 'all' && <Button variant="outline" disabled={disabled} onClick={() => onImport(kind)}><FontAwesomeIcon icon={faPlus} />{kind === 'video' ? '导入视频' : '导入音频'}</Button>}</div>}
     </div></div></div>
   </section>

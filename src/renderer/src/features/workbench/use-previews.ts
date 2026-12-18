@@ -1,32 +1,54 @@
 import { useEffect } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import type { PreviewSnapshot } from '@contracts/preview'
+import type { PreviewEvent, PreviewSnapshot } from '@contracts/preview'
 import { desktop, unwrap } from '@/shared/lib/desktop'
 
 export function usePreviews() {
   const client = useQueryClient()
-  const query = useQuery({ queryKey: ['previews'], queryFn: async () => unwrap(await desktop().listPreviews()), retry: false })
+  const query = useQuery({ queryKey: ['previews'], queryFn: async () => unwrap(await desktop().listPreviews()), retry: false, structuralSharing: false })
   useEffect(() => {
     if (!window.workbench) return
-    const unsubscribe = desktop().onPreview((event) => {
-      if (event.type === 'state' && event.state.connection === 'completed') {
+    let frame: number | undefined
+    const pending = new Map<string, PreviewEvent>()
+    function flush() {
+      frame = undefined
+      const events = [...pending.values()]
+      pending.clear()
+      let completed = false
+      let archived = false
+      client.setQueryData<PreviewSnapshot[]>(['previews'], (previous = []) => {
+        const updates = new Map<string, PreviewSnapshot>()
+        const byId = new Map(previous.map((item) => [item.id, item]))
+        for (const event of events) {
+          const id = event.type === 'state' ? event.state.id : event.id
+          const current = updates.get(id) ?? byId.get(id)
+          if (event.type === 'state') {
+            completed ||= event.state.connection === 'completed' && current?.connection !== 'completed'
+            archived ||= event.state.finalArchive?.status === 'ready' && current?.finalArchive?.assetId !== event.state.finalArchive.assetId
+            updates.set(id, { sampling: null, draft: null, final: null, ...current, ...event.state })
+          } else if (current) updates.set(id, { ...current, [event.kind]: event.media,
+            ...(event.kind === 'final' && current.draft?.source === event.media.source ? { draft: null } : {}) })
+        }
+        return [...[...updates.values()].filter((item) => !byId.has(item.id)), ...previous.map((item) => updates.get(item.id) ?? item)]
+      })
+      if (completed) {
         void client.invalidateQueries({ queryKey: ['accounts'] })
         void client.invalidateQueries({ queryKey: ['account-pool-sync'] }, { cancelRefetch: false })
       }
-      if (event.type === 'state' && event.state.finalArchive?.status === 'ready') {
+      if (archived) {
         void client.invalidateQueries({ queryKey: ['assets'] })
         void client.invalidateQueries({ queryKey: ['asset-categories'] })
       }
-      client.setQueryData<PreviewSnapshot[]>(['previews'], (previous = []) => {
-        if (event.type === 'state' && !previous.some((item) => item.id === event.state.id)) return [{ ...event.state, sampling: null, draft: null, final: null }, ...previous]
-        return previous.map((item) => {
-          if (event.type === 'state') return item.id === event.state.id ? { ...item, ...event.state } : item
-          return item.id === event.id ? { ...item, [event.kind]: event.media,
-            ...(event.kind === 'final' && item.draft?.source === event.media.source ? { draft: null } : {}) } : item
-        })
-      })
+    }
+    const unsubscribe = desktop().onPreview((event) => {
+      const id = event.type === 'state' ? event.state.id : event.id
+      const key = `${id}/${event.type === 'state' ? 'state' : event.kind}`
+      // 同一帧只保留各任务最新状态和每类媒体，终态、归档状态仍完整进入缓存。
+      pending.delete(key)
+      pending.set(key, event)
+      frame ??= requestAnimationFrame(flush)
     })
-    return unsubscribe
+    return () => { unsubscribe(); if (frame !== undefined) cancelAnimationFrame(frame) }
   }, [client])
   async function disconnect(id: string) {
     unwrap(await desktop().disconnectPreview(id))

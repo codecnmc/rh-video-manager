@@ -1,3 +1,5 @@
+import { VirtualList } from '@/components/ui/virtual-list'
+import { VirtualTableBody } from '@/components/ui/virtual-table-body'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
@@ -162,12 +164,9 @@ export function AssemblyLibrary({ projectId, onDirty, onNotice, active = true, d
       <SelectField aria-label="筛选工程状态" value={filter} onChange={(event) => { setFilter(event.target.value); setPage(1) }}><SelectOption value="all">全部工程</SelectOption><SelectOption value="pending">有待处理声音</SelectOption><SelectOption value="editing">已有编排</SelectOption><SelectOption value="empty">空工程</SelectOption></SelectField>
       <SelectField aria-label="工程排序" value={sort} onChange={(event) => { setSort(event.target.value); setPage(1) }}><SelectOption value="episode">集数从小到大</SelectOption><SelectOption value="episode-desc">集数从大到小</SelectOption><SelectOption value="updated">最近修改优先</SelectOption></SelectField></div>
     {library.documents.error && <p role="alert" className="field-error">{library.documents.error.message}</p>}
-    <div className="assembly-table-scroll"><table className="assembly-table"><thead><tr><th>集数</th><th>工程名称</th><th>当前版本</th><th>时长</th><th>声音需求</th><th>最近修改</th><th>操作</th></tr></thead><tbody>
-      {rows.map((document) => { const version = currentVersion(document); const pending = pendingSounds(version); return <tr key={document.id}>
+    <div className="assembly-table-scroll"><table className="assembly-table"><thead><tr><th>集数</th><th>工程名称</th><th>当前版本</th><th>时长</th><th>声音需求</th><th>最近修改</th><th>操作</th></tr></thead><VirtualTableBody items={rows} getKey={(document) => document.id} columns={7} paginate={false} resetKey={`${projectId}/${currentPage}/${size}/${search}/${sort}/${filter}`}>{(document) => { const version = currentVersion(document); const pending = pendingSounds(version); return <tr key={document.id}>
         <td>{document.episode === null ? '未分集' : `第 ${String(document.episode).padStart(3, '0')} 集`}</td><td><Button variant="unstyled" className="assembly-title-button" onClick={() => open(document)}>{document.title}</Button><small>{version.clips.length} 个片段 · {document.versions.length} 个版本</small></td><td>{version.name}</td><td className="assembly-time">{timecode(totalDuration(version))}</td><td><span className={pending ? 'text-warning' : 'muted'}>{pending ? `${pending} 项待处理` : version.sounds.length ? '已确认' : '未标注'}</span></td><td>{new Date(document.updatedAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}</td><td><Button variant="ghost" onClick={() => open(document)}>编辑</Button></td>
-      </tr> })}
-      {!rows.length && <tr><td colSpan={7} className="assembly-empty"><FontAwesomeIcon icon={faClapperboard} /><p>{library.documents.isPending ? '正在读取工程' : search || filter !== 'all' ? '没有符合条件的工程' : '暂无排片工程'}</p></td></tr>}
-    </tbody></table></div>
+      </tr> }}</VirtualTableBody><tbody>{!rows.length && <tr><td colSpan={7} className="assembly-empty"><FontAwesomeIcon icon={faClapperboard} /><p>{library.documents.isPending ? '正在读取工程' : search || filter !== 'all' ? '没有符合条件的工程' : '暂无排片工程'}</p></td></tr>}</tbody></table></div>
     <footer className="assembly-pagination"><span>共 {visible.length} 项</span><label>每页<SelectField aria-label="每页工程数" value={String(size)} onChange={(event) => { setSize(Number(event.target.value)); setPage(1) }}>{[10, 20, 50].map((value) => <SelectOption key={value} value={value}>{value}</SelectOption>)}</SelectField></label>
       <Button variant="ghost" size="icon" aria-label="上一页" title="上一页" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)}><FontAwesomeIcon icon={faChevronLeft} /></Button><span>{currentPage} / {pages}</span><Button variant="ghost" size="icon" aria-label="下一页" title="下一页" disabled={currentPage >= pages} onClick={() => setPage(currentPage + 1)}><FontAwesomeIcon icon={faChevronRight} /></Button>
       <label>跳至<Input type="number" min={1} max={pages} aria-label="页码" value={jump} onChange={(event) => setJump(event.target.value)} /></label><Button variant="outline" onClick={() => setPage(Math.min(pages, Math.max(1, Math.floor(Number(jump) || 1))))}>跳转</Button></footer>
@@ -176,9 +175,9 @@ export function AssemblyLibrary({ projectId, onDirty, onNotice, active = true, d
       {(form.formState.errors.title || form.formState.errors.episode) && <p role="alert" className="field-error">{form.formState.errors.title?.message ?? form.formState.errors.episode?.message}</p>}
       <Button type="submit" disabled={library.save.isPending}>创建工程</Button></form></Dialog>}
     {choosingWindow && <Dialog title="在新窗口打开排片工程" onClose={() => { if (!openingWindow) setChoosingWindow(false) }}>
-      <div className="assembly-form">{documents.map((document) => <Button key={document.id} variant="outline" disabled={openingWindow} onClick={() => {
+      <VirtualList className="assembly-form" items={documents} getKey={(document) => document.id} estimateSize={44}>{(document) => <Button key={document.id} variant="outline" disabled={openingWindow} onClick={() => {
         void openWindow(document).catch((error: unknown) => onNotice(error instanceof Error ? error.message : '打开独立剪辑窗口失败'))
-      }}><FontAwesomeIcon icon={faArrowUpRightFromSquare} />{document.title}</Button>)}</div>
+      }}><FontAwesomeIcon icon={faArrowUpRightFromSquare} />{document.title}</Button>}</VirtualList>
     </Dialog>}
   </section>
 }

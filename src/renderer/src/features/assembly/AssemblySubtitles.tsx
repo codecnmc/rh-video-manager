@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react'
+import { VirtualList } from '@/components/ui/virtual-list'
+import { useEffect, useMemo, useRef } from 'react'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { faPlus, faTrash, faFileImport, faFileExport, faScissors, faLink, faClosedCaptioning } from '@fortawesome/free-solid-svg-icons'
 import type { AssemblyCaption, AssemblyVersion } from '@contracts/assembly'
@@ -15,17 +16,14 @@ export function AssemblySubtitles({ version, position, disabled, selected, onSel
 }) {
   const input = useRef<HTMLInputElement>(null)
   const subtitles = useAssemblySubtitles(version, onChange, onNotice)
-  const captions = [...(version.captions ?? [])].sort((a, b) => a.start - b.start)
+  const captions = useMemo(() => [...(version.captions ?? [])].sort((a, b) => a.start - b.start), [version.captions])
   const current = captions.find((caption) => caption.id === selected) ?? captions.find((caption) => position >= caption.start && position < caption.end) ?? captions[0]
   const currentIndex = captions.findIndex((caption) => caption.id === current?.id)
   const activeEditor = useRef<HTMLElement>(null)
-  const activeRow = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     // 只在主动选择改变时定位，不随播放时钟抢走文字输入焦点。
     const body = activeEditor.current?.closest('.assembly-inspector-body')
     if (body) body.scrollTop = 0
-    const row = activeRow.current
-    if (row?.parentElement) row.parentElement.scrollTop = Math.max(0, row.offsetTop - row.parentElement.offsetTop - row.parentElement.clientHeight / 2)
   }, [selected])
   const style = version.captionStyle ?? defaultCaptionStyle
   function update(id: string, patch: Partial<AssemblyCaption>) {
@@ -54,12 +52,12 @@ export function AssemblySubtitles({ version, position, disabled, selected, onSel
     </section>}
     {!current && <p className="assembly-subtle-empty">暂无字幕，可在播放头新增或导入 SRT</p>}
     <div className="assembly-caption-navigation"><Button variant="outline" size="small" disabled={currentIndex <= 0} onClick={() => { const item = captions[currentIndex - 1]; if (item) onSelect(item.id) }}>上一条</Button><span className="muted">{captions.length} 条字幕</span><Button variant="outline" size="small" disabled={currentIndex < 0 || currentIndex >= captions.length - 1} onClick={() => { const item = captions[currentIndex + 1]; if (item) onSelect(item.id) }}>下一条</Button></div>
-    <div className="assembly-caption-list" aria-label="字幕列表">{captions.map((caption, index) => <button type="button" key={caption.id} ref={current?.id === caption.id ? activeRow : undefined} aria-pressed={current?.id === caption.id} onClick={() => onSelect(caption.id)} title={caption.text}><span>{index + 1}</span><strong>{caption.text || '空字幕'}</strong><small>{caption.start.toFixed(2)}–{caption.end.toFixed(2)} 秒</small></button>)}</div>
+    <VirtualList className="assembly-caption-list" items={captions} getKey={(caption) => caption.id} estimateSize={60} activeKey={selected ?? undefined}>{(caption, index) => <button type="button" key={caption.id} aria-pressed={current?.id === caption.id} onClick={() => onSelect(caption.id)} title={caption.text}><span>{index + 1}</span><strong>{caption.text || '空字幕'}</strong><small>{caption.start.toFixed(2)}–{caption.end.toFixed(2)} 秒</small></button>}</VirtualList>
     <details className="assembly-caption-settings"><summary>全局字幕样式与导入工具</summary>
     <Button variant="outline" disabled={disabled || subtitles.reading || !version.clips.length} onClick={subtitles.previewPrompts}><FontAwesomeIcon icon={faClosedCaptioning} />从提示词生成字幕</Button>
     {subtitles.draft && <section aria-label="对白字幕预览">
       <h3>待追加对白 · {subtitles.draft.captions.length} 条</h3>
-      <div style={{ maxHeight: 240, overflowY: 'auto' }}>{subtitles.draft.captions.map((caption) => <p key={caption.id}>{caption.start.toFixed(2)}–{caption.end.toFixed(2)} 秒 · {caption.text}</p>)}</div>
+      <VirtualList items={subtitles.draft.captions} getKey={(caption) => caption.id} estimateSize={56}>{(caption) => <p key={caption.id}>{caption.start.toFixed(2)}–{caption.end.toFixed(2)} 秒 · {caption.text}</p>}</VirtualList>
       <div className="button-row"><Button disabled={disabled || subtitles.reading} onClick={subtitles.appendDraft}>确认追加</Button><Button variant="ghost" onClick={subtitles.cancelDraft}>取消</Button></div>
     </section>}
     <fieldset className="assembly-form" disabled={disabled || subtitles.reading}>

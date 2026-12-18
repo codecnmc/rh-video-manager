@@ -1,3 +1,5 @@
+import { VirtualList } from '@/components/ui/virtual-list'
+import { VirtualTableBody } from '@/components/ui/virtual-table-body'
 import { GenerationSourcesPanel } from './GenerationSourcesPanel'
 import { WorkflowWorkspace } from './WorkflowWorkspace'
 import { WorkflowHistory } from './WorkflowHistory'
@@ -6,7 +8,7 @@ import { Input } from '@/components/ui/input'
 import { SelectField, SelectOption } from '@/components/ui/select-field'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { CheckboxField } from '@/components/ui/checkbox-field'
-import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from '@/components/ui/table'
+import { Table, TableHeader, TableRow, TableHead, TableCell } from '@/components/ui/table'
 import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -42,12 +44,12 @@ function WorkflowForm({ workflow, accountId, accounts, onSave, onClose, onDirty 
         <span data-slot="select-value">{selectedNames || '选择账号（可多选）'}</span><FontAwesomeIcon icon={faChevronDown} />
       </PopoverTrigger>
       <PopoverContent className="workflow-account-options" align="start" sideOffset={4} aria-label="选择所属账号">
-        {accounts.map((account) => <label key={account.id} className="check-field">
+        <VirtualList items={accounts} getKey={(account) => account.id} estimateSize={38}>{(account) => <label key={account.id} className="check-field">
           <CheckboxField checked={selected.includes(account.id)} disabled={submitting || account.id === accountId}
             onChange={(event) => form.setValue('accountIds', event.target.checked ? [...selected, account.id] : selected.filter((id) => id !== account.id),
               { shouldDirty: true, shouldValidate: true })} />
           {account.name}
-        </label>)}
+        </label>}</VirtualList>
       </PopoverContent>
     </Popover>
     <label className="field-label" htmlFor="workflow-kind">工作流类型</label><SelectField id="workflow-kind" value={form.watch('kind') ?? 'video'} onChange={(event) => form.setValue('kind', saveWorkflowSchema.shape.kind.parse(event.target.value), { shouldDirty: true, shouldValidate: true })}>
@@ -94,7 +96,7 @@ export function WorkflowsPanel({ accountId, onDirty, onNotice }: {
     <div className="workflow-template-note"><p><strong>加速版</strong><span>原生 H3 + SelfLift，含采样节点与成片输出，无独立低清预览。</span></p><p>下载后导入 RunningHub，再添加所属账号的线上工作流 ID。</p><div className="workflow-sound-downloads"><span>声音工作流</span><Button variant="outline" size="small" disabled={busy !== null} onClick={() => void perform('download-qwen3', async () => { if (await workflows.downloadTemplate('qwen3-voice-design')) onNotice('音色设计工作流已保存，请导入 RunningHub 后添加线上工作流 ID') })}><FontAwesomeIcon icon={faDownload} />Qwen3 音色设计</Button><Button variant="outline" size="small" disabled={busy !== null} onClick={() => void perform('download-voxcpm2', async () => { if (await workflows.downloadTemplate('voxcpm2-voice-clone')) onNotice('声音克隆工作流已保存，请导入 RunningHub 后添加线上工作流 ID') })}><FontAwesomeIcon icon={faDownload} />VoxCPM2 声音克隆</Button></div></div>
     {(workflows.error || accounts.error) && <p className="field-error">{workflows.error?.message || accounts.error?.message}</p>}
     <div className={`management-layout ${editing !== undefined ? 'editing' : ''}`}><div className="management-table-scroll"><Table className="management-table"><TableHeader><TableRow>
-      <TableHead>名称 / 生成来源</TableHead><TableHead>工作流 ID</TableHead><TableHead>类型 / 识别结果</TableHead><TableHead>状态</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>{visible.map((workflow) => <TableRow key={workflow.id}>
+      <TableHead>名称 / 生成来源</TableHead><TableHead>工作流 ID</TableHead><TableHead>类型 / 识别结果</TableHead><TableHead>状态</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><VirtualTableBody items={visible} getKey={(workflow) => workflow.id} columns={5} >{(workflow) => <TableRow key={workflow.id}>
       <TableCell><strong>{workflow.name}{workflow.isDefault && <FontAwesomeIcon className="default-star" icon={faStar} title="账号默认工作流" />}</strong><small>{workflow.sourceName ?? owners.find((owner) => owner.id === workflow.accountId)?.name ?? '未分配账号'}</small></TableCell><TableCell className="task-id">{workflow.workflowId}</TableCell><TableCell><div>{{ video: '视频生成', audio: '声音生成', image: '图片生成' }[workflow.kind ?? 'video']}</div>{workflow.form ? `${workflow.form.fields.length} 个输入字段` : workflow.capabilities
         ? [workflow.capabilities.sampling ? '采样' : null, workflow.capabilities.draft ? '低清' : null, workflow.capabilities.final ? '成片' : null].filter(Boolean).join(' / ') || '未识别预览节点' : workflow.error || (workflow.provider === 'comfyui' && workflow.checkedAt ? '节点检测通过' : '未检测')}
         {workflow.capabilities && workflow.capabilities.unclassifiedOutputs > 0 && <small>有未分类输出</small>}</TableCell>
@@ -107,7 +109,7 @@ export function WorkflowsPanel({ accountId, onDirty, onNotice }: {
         }}><FontAwesomeIcon icon={faStar} /></Button>
         <Button variant="ghost" size="icon" title="编辑工作流" aria-label="编辑工作流" disabled={workflow.kind === 'image' || editing !== undefined || busy !== null} onClick={() => workflow.provider === 'comfyui' ? setSourcesOpen(true) : setEditing(workflow)}><FontAwesomeIcon icon={faPen} /></Button>
         <Button variant="ghost" size="icon" title="删除工作流" aria-label="删除工作流" disabled={busy !== null || editing !== undefined} onClick={async () => { if ((await confirmAction(`删除工作流配置「${workflow.name}」？不会删除线上工作流。`))) void perform(workflow.id, () => workflows.remove(workflow.id)) }}><FontAwesomeIcon icon={faTrash} /></Button></div></TableCell>
-    </TableRow>)}</TableBody></Table>{!workflows.isPending && visible.length === 0 && <div className="management-empty">暂无工作流</div>}</div>
+    </TableRow>}</VirtualTableBody></Table>{!workflows.isPending && visible.length === 0 && <div className="management-empty">暂无工作流</div>}</div>
     {editing !== undefined && <WorkflowForm key={editing?.id ?? 'new'} workflow={editing} accountId={accountId} accounts={owners} onDirty={onDirty} onClose={() => setEditing(undefined)} onSave={workflows.save} />}</div><WorkflowHistory compact accountId={accountId} onNotice={onNotice} />
   </section>
 }

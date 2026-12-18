@@ -1,3 +1,4 @@
+import { VirtualList } from '@/components/ui/virtual-list'
 import { useCallback, useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -90,9 +91,9 @@ function ScopedScriptLibrary({ projectId, scope, onScopeChange, onDirty, onNotic
       {projectId && <SelectOption value="project">当前项目</SelectOption>}<SelectOption value="unassigned">未归属剧本</SelectOption>
     </SelectField><Input aria-label="搜索剧本库" placeholder="搜索标题或正文" value={search} onChange={(event) => setSearch(event.target.value)} /></div>
     <div className="script-library-items">{draft && <div className="script-library-item selected" aria-current="page"><strong>{draft.title || '未命名文档'}</strong><small>未保存</small></div>}
-      {visibleDocuments.map((item) =>
+      <VirtualList items={visibleDocuments} getKey={(item) => item.id} estimateSize={76} resetKey={`${scope}/${search}`} activeKey={selectedId ?? undefined}>{(item) =>
       <Button variant="unstyled" key={item.id} className={`script-library-item ${document?.id === item.id ? 'selected' : ''}`} disabled={busy} onClick={() => { if (document?.id !== item.id) void switchDocument(() => { setDraft(null); setSelectedId(item.id) }) }}>
-        <strong>{item.title}</strong><small>{new Date(item.updatedAt).toLocaleString('zh-CN')}</small></Button>)}
+        <strong>{item.title}</strong><small>{new Date(item.updatedAt).toLocaleString('zh-CN')}</small></Button>}</VirtualList>
       {library.isPending && <p className="script-library-list-message">正在读取</p>}{!library.isPending && !draft && !visibleDocuments.length && <p className="script-library-list-message">{search ? '没有匹配的文档' : '暂无文档'}</p>}</div>
     {selected && !draft && <Button variant="ghost" disabled={busy} onClick={async () => {
       if (!await confirmAction(`删除「${selected.title}」？记录保留，当前未保存修改将放弃。`)) return

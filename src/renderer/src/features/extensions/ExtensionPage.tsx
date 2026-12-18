@@ -1,3 +1,4 @@
+import { VirtualList } from '@/components/ui/virtual-list'
 import { useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -37,9 +38,9 @@ export function ExtensionPage({ extension, pageId, projectId, onDirty, onNotice 
       finally { running.current = false; setBusy(false) }
     })}><label className="field-label" htmlFor="extension-page-text">{page.inputLabel ?? '输入'}</label>
       <Textarea id="extension-page-text" rows={8} maxLength={200000} disabled={busy} {...form.register('text')} />
-      <div className="extension-page-assets">{assets.map((asset) => <div key={asset.id}><span>{asset.name}</span><Button variant="ghost" size="icon" title={`移除引用：${asset.name}`} aria-label={`移除引用：${asset.name}`} disabled={busy} onClick={() => {
+      <VirtualList className="extension-page-assets" items={assets} getKey={(asset) => asset.id} estimateSize={44}>{(asset) => <div key={asset.id}><span>{asset.name}</span><Button variant="ghost" size="icon" title={`移除引用：${asset.name}`} aria-label={`移除引用：${asset.name}`} disabled={busy} onClick={() => {
         const next = assets.filter((item) => item.id !== asset.id); setAssets(next); form.setValue('assetIds', next.map((item) => item.id), { shouldDirty: true, shouldValidate: true })
-      }}><FontAwesomeIcon icon={faXmark} /></Button></div>)}</div>
+      }}><FontAwesomeIcon icon={faXmark} /></Button></div>}</VirtualList>
       <div className="button-row">{page.acceptsAssets && <Button variant="outline" disabled={busy || assets.length >= 20} onClick={() => setPicking(true)}><FontAwesomeIcon icon={faImages} />引用素材</Button>}
         <Button type="submit" disabled={busy || !extension.configured}><FontAwesomeIcon icon={faPlay} />{busy ? '执行中' : '运行'}</Button>
         {!extension.configured && <span className="muted">请先完成插件配置</span>}</div>

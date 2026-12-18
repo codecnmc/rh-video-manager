@@ -1,3 +1,4 @@
+import { VirtualList } from '@/components/ui/virtual-list'
 import { SelectOption } from '@/components/ui/select-field'
 import { Input } from '@/components/ui/input'
 import { SelectField } from '@/components/ui/select-field'
@@ -52,19 +53,19 @@ export function AssetPicker({ projectId, onClose, onPick, onPickMany, requiredKi
       <ToggleGroupItem value="tiles" title="宫格" aria-label="宫格"><FontAwesomeIcon icon={faTableCells} /></ToggleGroupItem>
       <ToggleGroupItem value="details" title="列表" aria-label="列表"><FontAwesomeIcon icon={faList} /></ToggleGroupItem>
     </ToggleGroup></div>
-    <div className={`asset-picker-items ${view === 'tiles' ? 'asset-picker-tiles' : ''}`}>{assets.map((asset) => <article className="asset-picker-item" key={asset.id}>
+    <VirtualList className={`asset-picker-items ${view === 'tiles' ? 'asset-picker-tiles' : ''}`} items={assets} getKey={(asset) => asset.id} minItemWidth={view === 'tiles' ? 180 : undefined} estimateSize={view === 'tiles' ? 240 : 120} resetKey={`${source}/${selectedCategory}/${kind}/${search}/${view}`}>{(asset) => <article className="asset-picker-item" key={asset.id}>
       <div className="asset-picker-media"><AssetMedia asset={asset} compact /></div><div className="asset-picker-info"><strong title={asset.name}>{asset.name}</strong><span className="muted">{folderPath(categories, asset.categoryId)}</span>{asset.tags.length > 0 && <span className="muted">{asset.tags.join(' · ')}</span>}</div>
       {multiple && asset.kind !== 'prompt' ? <label className="asset-picker-select"><Checkbox disabled={busy} checked={selected.some((item) => item.id === asset.id)} onCheckedChange={() => toggle(asset)} aria-label={`选择 ${asset.name}`} />选择</label> : <Button variant="outline" size="small" disabled={busy || multiple && selected.length > 0} title={replacing ? '替换引用素材' : asset.kind === 'prompt' ? '插入提示词' : '关联素材'} onClick={() => {
         if (asset.projectId !== null && asset.projectId !== projectId) { setError('只能引用当前项目或公共素材'); return }
         setBusy(true); setError('')
         void onPick(asset).then(onClose).catch((failure: unknown) => setError(failure instanceof Error ? failure.message : '添加失败')).finally(() => setBusy(false))
-      }}><FontAwesomeIcon icon={replacing ? faArrowsLeftRight : faPlus} />{replacing ? '替换' : asset.kind === 'prompt' ? '插入' : '引用'}</Button>}</article>)}</div>
+      }}><FontAwesomeIcon icon={replacing ? faArrowsLeftRight : faPlus} />{replacing ? '替换' : asset.kind === 'prompt' ? '插入' : '引用'}</Button>}</article>}</VirtualList>
     {library.assets.isPending ? <div className="queue-empty">正在读取素材</div> : !library.assets.error && assets.length === 0 && <div className="queue-empty">暂无符合条件的素材</div>}
     </section>{multiple && <aside className="asset-picker-selected" aria-label="已选素材"><strong>已选素材（{selected.length}）</strong>
-      <div className="asset-picker-selected-items">{selected.map((asset) => <div className="asset-picker-selected-item" key={asset.id}>
+      <VirtualList className="asset-picker-selected-items" items={selected} getKey={(asset) => asset.id} estimateSize={88}>{(asset) => <div className="asset-picker-selected-item" key={asset.id}>
         <div className="asset-picker-media"><AssetMedia asset={asset} compact /></div><span title={asset.name}>{asset.name}</span>
         <Button variant="ghost" size="icon" disabled={busy} title={`移除 ${asset.name}`} aria-label={`移除 ${asset.name}`} onClick={() => toggle(asset)}><FontAwesomeIcon icon={faXmark} /></Button>
-      </div>)}</div>
+      </div>}</VirtualList>
       <Button disabled={busy || selected.length === 0} onClick={() => {
         setBusy(true); setError('')
         void onPickMany?.(selected).then(onClose).catch((failure: unknown) => setError(failure instanceof Error ? failure.message : '引用失败')).finally(() => setBusy(false))

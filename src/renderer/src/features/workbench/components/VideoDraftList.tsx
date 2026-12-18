@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react'
-import Sortable from 'sortablejs'
+import { useRef, useState } from 'react'
+import { VirtualList } from '@/components/ui/virtual-list'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { faArrowUp, faArrowDown, faCopy, faTrash, faCheck, faListCheck } from '@fortawesome/free-solid-svg-icons'
 import type { VideoDraft } from '@contracts/video'
@@ -24,48 +24,14 @@ interface VideoDraftListProps {
 }
 
 export function VideoDraftList(props: VideoDraftListProps) {
-  const list = useRef<HTMLDivElement>(null)
-  const latest = useRef(props)
-  latest.current = props
   const suppressClickUntil = useRef(0)
-  const disabled = !props.sortable
-  useEffect(() => {
-    if (!list.current) return
-    let initialIds: string[] = []
-    const sortable = Sortable.create(list.current, {
-      // 排序期间避免反复测量并动画移动整列草稿。
-      animation: 0,
-      disabled,
-      draggable: '.video-draft-row',
-      filter: 'input',
-      preventOnFilter: false,
-      delay: 150,
-      delayOnTouchOnly: true,
-      touchStartThreshold: 4,
-      ghostClass: 'video-draft-ghost',
-      chosenClass: 'video-draft-chosen',
-      onStart: () => {
-        initialIds = latest.current.drafts.map((draft) => draft.id)
-        suppressClickUntil.current = Infinity
-      },
-      onEnd: (event) => {
-        suppressClickUntil.current = Date.now() + 250
-        const { oldIndex, newIndex, item, from } = event
-        // SortableJS 改过的 DOM 先恢复，再由 React 按持久化结果更新，避免节点与虚拟 DOM 错位。
-        const siblings = Array.from(from.children).filter((child) => child !== item)
-        if (oldIndex !== undefined) from.insertBefore(item, siblings[oldIndex] ?? null)
-        if (oldIndex === undefined || newIndex === undefined || oldIndex === newIndex) return
-        const ids = latest.current.drafts.map((draft) => draft.id)
-        // 拖动期间 MCP 或其他操作改变了列表时，不用旧下标重排新数据。
-        if (ids.length !== initialIds.length || ids.some((id, index) => id !== initialIds[index])) return
-        const moved = ids.splice(oldIndex, 1)[0]
-        if (!moved) return
-        ids.splice(newIndex, 0, moved)
-        latest.current.onReorder(ids)
-      }
-    })
-    return () => { sortable.destroy(); suppressClickUntil.current = Date.now() + 250 }
-  }, [disabled])
+  const dragging = useRef<{ id: string; ids: string[] } | null>(null)
+  const [draggedId, setDraggedId] = useState<string>()
+  function finishDrag() {
+    dragging.current = null
+    setDraggedId(undefined)
+    suppressClickUntil.current = Date.now() + 250
+  }
 
   function move(index: number, offset: number) {
     const ids = props.drafts.map((draft) => draft.id)
@@ -75,9 +41,29 @@ export function VideoDraftList(props: VideoDraftListProps) {
     props.onReorder(ids)
   }
 
-  return <><InteractionHint label="右键草稿：复制、多选、排序"><p>右键草稿可复制、选择、上下移动或删除。选择后会显示批量移动分组入口；保存修改后可拖动草稿排序，搜索期间不能拖动排序。</p></InteractionHint><div className="shot-items video-draft-items" ref={list}>
-    {props.drafts.map((draft, index) => <ContextMenu key={draft.id}>
-      <ContextMenuTrigger asChild><div className={`video-draft-row ${props.activeId === draft.id ? 'selected' : ''}`}>
+  return <><InteractionHint label="右键草稿：复制、多选、排序"><p>右键草稿可复制、选择、上下移动或删除。选择后会显示批量移动分组入口；保存修改后可拖动草稿排序，搜索期间不能拖动排序。</p></InteractionHint><VirtualList className="shot-items video-draft-items" items={props.drafts} getKey={(draft) => draft.id} paginate={false} estimateSize={90} activeKey={props.activeId} pinnedKey={draggedId}>
+    {(draft, index) => <ContextMenu key={draft.id}>
+      <ContextMenuTrigger asChild><div className={`video-draft-row ${props.activeId === draft.id ? 'selected' : ''}`} draggable={props.sortable}
+        onDragStart={(event) => {
+          if (!props.sortable) { event.preventDefault(); return }
+          // 使用业务 ID 和完整分组顺序，虚拟列表卸载行不会改变排序下标。
+          dragging.current = { id: draft.id, ids: props.drafts.map((item) => item.id) }
+          setDraggedId(draft.id)
+          event.dataTransfer.setData('application/x-workbench-draft', draft.id)
+          event.dataTransfer.effectAllowed = 'move'
+          suppressClickUntil.current = Infinity
+        }} onDragEnd={finishDrag} onDragOver={(event) => { if (props.sortable && dragging.current) { event.preventDefault(); event.dataTransfer.dropEffect = 'move' } }}
+        onDrop={(event) => {
+          const source = dragging.current
+          if (!props.sortable || !source) return
+          event.preventDefault()
+          const ids = props.drafts.map((item) => item.id)
+          if (ids.length === source.ids.length && ids.every((id, index) => id === source.ids[index])) {
+            const from = ids.indexOf(source.id), to = ids.indexOf(draft.id)
+            if (from >= 0 && to >= 0 && from !== to) { ids.splice(from, 1); ids.splice(to, 0, source.id); props.onReorder(ids) }
+          }
+          finishDrag()
+        }}>
         {props.selectedIds.length > 0 && <input type="checkbox" aria-label={`选择草稿：${draft.title}`} checked={props.selectedIds.includes(draft.id)} disabled={props.busy} onChange={() => props.onToggleSelection(draft.id)} />}
         <Button variant="unstyled" className="video-draft-item" aria-pressed={props.activeId === draft.id} disabled={props.busy}
           onClick={() => { if (Date.now() >= suppressClickUntil.current) props.onSelect(draft.id) }}>
@@ -99,7 +85,6 @@ export function VideoDraftList(props: VideoDraftListProps) {
         <ContextMenuSeparator />
         <ContextMenuItem disabled={props.busy} className="danger" onSelect={() => props.onRemove(draft)}><FontAwesomeIcon icon={faTrash} />删除草稿</ContextMenuItem>
       </ContextMenuContent>
-    </ContextMenu>)}
-    {!props.drafts.length && <div className="queue-empty">{props.emptyMessage}</div>}
-  </div></>
+    </ContextMenu>}
+  </VirtualList>{!props.drafts.length && <div className="queue-empty">{props.emptyMessage}</div>}</>
 }

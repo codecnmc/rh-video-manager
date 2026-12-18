@@ -1,3 +1,4 @@
+import { VirtualList } from '@/components/ui/virtual-list'
 import { useCallback, useEffect, useRef } from 'react'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { faTrash, faPlus } from '@fortawesome/free-solid-svg-icons'
@@ -30,7 +31,7 @@ export function AssemblySounds({ version, assets, selectedClip, selectedSound, o
     id: crypto.randomUUID(), clipId: selectedClip ?? null, kind: 'effect', title: '待补音效', state: 'missing', assetId: null, evidence: '', start: 0, duration: 1, gain: 1
   }] })}><FontAwesomeIcon icon={faPlus} />添加</Button></div>
     {!sounds.length && <div className="assembly-subtle-empty">暂无已标注声音需求</div>}
-    {sounds.map((sound) => <article key={sound.id} className={`assembly-sound assembly-sound-${sound.state}`}>
+    <VirtualList items={sounds} getKey={(sound) => sound.id} estimateSize={700} activeKey={selectedSound ?? undefined}>{(sound) => <article key={sound.id} className={`assembly-sound assembly-sound-${sound.state}`}>
       <div className="assembly-sound-title"><span className={sound.state === 'missing' || sound.state === 'review' ? 'text-warning' : 'muted'}>{soundStates[sound.state]}</span>
         <Button variant="ghost" size="icon" title="移除声音需求" aria-label={`移除声音需求：${sound.title}`} disabled={disabled || version.tracks?.some((track) => track.id === sound.trackId && track.locked)} onClick={() => onChange({ ...version, sounds: version.sounds.filter((item) => item.id !== sound.id) })}><FontAwesomeIcon icon={faTrash} /></Button></div>
       <fieldset disabled={disabled || version.tracks?.some((track) => track.id === sound.trackId && track.locked)} className="assembly-form">
@@ -55,7 +56,7 @@ export function AssemblySounds({ version, assets, selectedClip, selectedSound, o
         <label>提示词依据<textarea rows={2} maxLength={10000} value={sound.evidence} onChange={(event) => update(sound.id, { evidence: event.target.value })} /></label>
       </fieldset>
       {sound.assetId && <AssemblySoundAudition sound={sound} />}
-    </article>)}
+    </article>}</VirtualList>
   </div>
 }
 function AssemblySoundAudition({ sound }: { sound: AssemblySound }) {

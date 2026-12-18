@@ -1,3 +1,4 @@
+import { VirtualList } from '@/components/ui/virtual-list'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { faPlus, faTrash, faArrowUp, faArrowDown } from '@fortawesome/free-solid-svg-icons'
 import type { AssemblyTrack, AssemblyVersion } from '@contracts/assembly'
@@ -27,7 +28,7 @@ export function AssemblyTracks({ version, disabled, onChange }: { version: Assem
   return <div><div className="assembly-pane-heading"><h3>音频轨道 · {tracks.length}</h3><Button variant="ghost" size="icon" title="新增音效轨" aria-label="新增音效轨" disabled={disabled || tracks.length >= 128} onClick={() => onChange({ ...version, tracks: [...tracks, {
     id: crypto.randomUUID(), name: `音效 ${tracks.length + 1}`, kind: 'effect', muted: false, solo: false, locked: false, gain: 1
   }] })}><FontAwesomeIcon icon={faPlus} /></Button></div>
-    {tracks.map((track, index) => <section className="assembly-caption-item" key={track.id}><fieldset className="assembly-form" disabled={disabled}>
+    <VirtualList items={tracks} getKey={(track) => track.id} estimateSize={320}>{(track, index) => <section className="assembly-caption-item" key={track.id}><fieldset className="assembly-form" disabled={disabled}>
       <label>轨道名称<Input maxLength={80} value={track.name} disabled={track.locked} onChange={(event) => update(track.id, { name: event.target.value })} /></label>
       <label>用途<SelectField value={track.kind} disabled={track.locked} onChange={(event) => { const kind = event.target.value; if (kind in soundKinds) update(track.id, { kind: kind as AssemblyTrack['kind'] }) }}>{Object.entries(soundKinds).map(([value, label]) => <SelectOption key={value} value={value}>{label}</SelectOption>)}</SelectField></label>
       <label>轨道音量 {Math.round(track.gain * 100)}%<input type="range" min={0} max={2} step={0.01} value={track.gain} disabled={track.locked} onChange={(event) => update(track.id, { gain: Number(event.target.value) })} /></label>
@@ -35,6 +36,6 @@ export function AssemblyTracks({ version, disabled, onChange }: { version: Assem
       <div className="button-row"><Button variant="ghost" size="icon" title="轨道上移" aria-label="轨道上移" disabled={!index || track.locked} onClick={() => move(index, -1)}><FontAwesomeIcon icon={faArrowUp} /></Button>
         <Button variant="ghost" size="icon" title="轨道下移" aria-label="轨道下移" disabled={index === tracks.length - 1 || track.locked} onClick={() => move(index, 1)}><FontAwesomeIcon icon={faArrowDown} /></Button>
         <Button variant="ghost" size="icon" title="删除轨道并保留声音" aria-label="删除轨道" disabled={track.locked} onClick={() => void remove(track)}><FontAwesomeIcon icon={faTrash} /></Button></div>
-    </fieldset></section>)}
+    </fieldset></section>}</VirtualList>
   </div>
 }

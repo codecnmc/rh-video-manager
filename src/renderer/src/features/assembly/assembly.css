@@ -208,13 +208,13 @@
 .assembly-caption-current > p, .assembly-caption-current .muted { font-size: 11px; }
 .assembly-caption-navigation { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
 .assembly-caption-list { position: relative; min-height: 48px; max-height: 180px; overflow-y: auto; border: 1px solid var(--border); border-radius: 4px; flex-shrink: 0; }
-.assembly-caption-list > button { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 3px 8px; width: 100%; padding: 8px; border: 0; border-bottom: 1px solid var(--border); background: #fff; text-align: left; font-size: 12px; cursor: pointer; }
-.assembly-caption-list > button > span { grid-row: span 2; color: var(--muted); }
+.assembly-caption-list .virtual-list-cell > button { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 3px 8px; width: 100%; padding: 8px; border: 0; border-bottom: 1px solid var(--border); background: #fff; text-align: left; font-size: 12px; cursor: pointer; }
+.assembly-caption-list .virtual-list-cell > button > span { grid-row: span 2; color: var(--muted); }
 .assembly-caption-list strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .assembly-caption-list small { color: var(--muted); font-variant-numeric: tabular-nums; }
-.assembly-caption-list > button:hover { background: #f4f7f8; }
-.assembly-caption-list > button[aria-pressed='true'] { background: var(--primary-soft); box-shadow: inset 3px 0 var(--primary); }
-.assembly-caption-list > button:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.assembly-caption-list .virtual-list-cell > button:hover { background: #f4f7f8; }
+.assembly-caption-list .virtual-list-cell > button[aria-pressed='true'] { background: var(--primary-soft); box-shadow: inset 3px 0 var(--primary); }
+.assembly-caption-list .virtual-list-cell > button:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
 .assembly-caption-settings { border-top: 1px solid var(--border); padding-top: 12px; }
 .assembly-caption-settings > summary { cursor: pointer; color: var(--muted); font-size: 12px; padding-bottom: 12px; }
 .assembly-caption-settings > .assembly-form, .assembly-caption-settings > section { margin-top: 12px; }
@@ -291,3 +291,5 @@
 .assembly-source-preview .assembly-preview-stage > .preview-player { height: 100%; min-height: 0; display: flex; flex-direction: column; }
 .assembly-source-preview .preview-player-stage { flex: 1; min-height: 0; aspect-ratio: auto; }
 .assembly-source-preview .preview-player-controls, .assembly-source-preview .preview-player-notice { flex-shrink: 0; }
+
+.assembly-source-list > .virtual-list { grid-column: 1 / -1; min-width: 0; }

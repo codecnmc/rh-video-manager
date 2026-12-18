@@ -76,6 +76,9 @@ devDependencies:
   '@tanstack/react-query':
     specifier: 5.104.4
     version: 5.104.4(@types/react@19.3.0)(react@19.3.1)
+  '@tanstack/react-virtual':
+    specifier: 3.15.3
+    version: 3.15.3(react-dom@19.3.1)(react@19.3.1)
   '@tiptap/core':
     specifier: 3.32.0
     version: 3.32.0(@tiptap/pm@3.32.0)
@@ -2092,6 +2095,21 @@ packages:
       '@tanstack/query-core': 5.104.4
       '@types/react': 19.3.0
       react: 19.3.1
+    dev: true
+
+  /@tanstack/react-virtual@3.15.3(react-dom@19.3.1)(react@19.3.1):
+    resolution: {integrity: sha512-wKsV7pkmzp0dtZ4NImBaTph4zxYNE8HGSIXod424L4crIFlLkcJU0fxIMeh0SFznTrMV3pXMD6BcNtrn9gCMjw==}
+    peerDependencies:
+      react: ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
+      react-dom: ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
+    dependencies:
+      '@tanstack/virtual-core': 3.22.1
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+    dev: true
+
+  /@tanstack/virtual-core@3.22.1:
+    resolution: {integrity: sha512-2J0eSn/KcSCY9uhKQ9FjCKX3itD2U3rHDbI1cJt6c+0VmQI8Al1urfRsUsRlSS7KuFB4iKNdxg870nazEGUW8A==}
     dev: true
 
   /@tiptap/core@3.32.0(@tiptap/pm@3.32.0):

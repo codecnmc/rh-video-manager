@@ -1,3 +1,4 @@
+import { VirtualList } from '@/components/ui/virtual-list'
 import { useQuery } from '@tanstack/react-query'
 import { desktop, unwrap } from '@/shared/lib/desktop'
 import { EChart } from './EChart'
@@ -29,6 +30,7 @@ export function StorageAnalytics({ projectId, projects }: { projectId: string; p
     return { name, value: matching.reduce((sum, asset) => sum + asset.size, 0), count: matching.length, itemStyle: { color: colors[index] ?? '#098b91' } }
   })
   const scopes = [...groupRecords(files, (asset) => asset.projectId).entries()].map(([id, group]) => ({
+    id: id ?? 'public',
     name: id ? projects.get(id) ?? `历史项目 ${id.slice(0, 8)}` : '公共素材',
     value: group.reduce((sum, asset) => sum + asset.size, 0), count: group.length
   })).sort((left, right) => right.value - left.value)
@@ -58,9 +60,9 @@ export function StorageAnalytics({ projectId, projects }: { projectId: string; p
           yAxis: { type: 'category', inverse: true, data: topScopes.map((scope) => scope.name), axisLabel: { width: 100, overflow: 'truncate' } },
           series: [{ type: 'bar', barMaxWidth: 22, itemStyle: { color: '#098b91' }, data: topScopes.map((scope) => scope.value) }]
         }} />}
-        <ul className="analytics-legend analytics-storage-list">{scopes.map((scope, index) => <li key={index}>
+        <VirtualList className="analytics-legend analytics-storage-list" items={scopes} getKey={(scope) => scope.id} estimateSize={36}>{(scope) => <div className="analytics-storage-row">
           <span aria-hidden="true" /><span>{scope.name} · {scope.count} 个</span><strong>{formatBytes(scope.value)}</strong>
-        </li>)}</ul>
+        </div>}</VirtualList>
       </section>
     </div> : <p className="analytics-card muted">当前项目范围内暂无媒体素材</p>)}
   </section>

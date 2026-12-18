@@ -1,3 +1,4 @@
+import { VirtualTableBody } from '@/components/ui/virtual-table-body'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { Project } from '@contracts/workspace'
@@ -6,7 +7,7 @@ import type { ConsumptionEntry, ConsumptionFilter } from '@contracts/consumption
 import { useAccounts } from '@/features/accounts'
 import { SelectField, SelectOption } from '@/components/ui/select-field'
 import { Input } from '@/components/ui/input'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Table, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { desktop, unwrap } from '@/shared/lib/desktop'
 import { OtherGenerationAnalytics } from './OtherGenerationAnalytics'
 import { StorageAnalytics } from './StorageAnalytics'
@@ -28,12 +29,12 @@ function Breakdown({ title, tasks, entries, dimension, label }: {
       <TableHeader><TableRow><TableHead>{dimension === 'accountId' ? '账号' : '工作流 ID'}</TableHead>
         <TableHead>任务</TableHead><TableHead>成功</TableHead><TableHead>失败</TableHead><TableHead>取消</TableHead>
         <TableHead>成功率</TableHead><TableHead>已知积分</TableHead><TableHead>积分缺失 / 冲突</TableHead></TableRow></TableHeader>
-      <TableBody>{rows.map((row) => <TableRow key={row.id}>
+      <VirtualTableBody items={rows} getKey={(row) => row.id} columns={8}>{(row) => <TableRow key={row.id}>
         <TableCell>{label(row.id)}</TableCell><TableCell>{row.total}</TableCell><TableCell>{row.success}</TableCell>
         <TableCell>{row.failed}</TableCell><TableCell>{row.cancelled}</TableCell>
         <TableCell>{row.success + row.failed > 0 ? `${(100 * row.success / (row.success + row.failed)).toFixed(1)}%` : '—'}</TableCell>
         <TableCell>{row.points ?? '—'}</TableCell><TableCell>{entries ? `${row.missing} / ${row.conflicting}` : '—'}</TableCell>
-      </TableRow>)}</TableBody>
+      </TableRow>}</VirtualTableBody>
     </Table></div>}
   </section>
 }
@@ -116,11 +117,11 @@ export function AnalyticsPanel({ projects, tasks, taskError }: { projects: Proje
         {daily.length === 0 ? <p className="muted">当前筛选范围内暂无视频任务</p> : <div className="management-table-scroll"><Table className="analytics-table">
           <TableHeader><TableRow><TableHead>提交日期</TableHead><TableHead>任务</TableHead><TableHead>成功</TableHead><TableHead>失败</TableHead>
             <TableHead>取消</TableHead><TableHead>未确认终态</TableHead><TableHead>归档失败</TableHead></TableRow></TableHeader>
-          <TableBody>{daily.map((row) => <TableRow key={row.day}><TableCell>{row.day || '日期未知'}</TableCell>
+          <VirtualTableBody items={daily} getKey={(row) => row.day} columns={7} resetKey={`${projectId}/${accountId}/${from}/${to}`}>{(row) => <TableRow key={row.day}><TableCell>{row.day || '日期未知'}</TableCell>
             <TableCell>{row.total}</TableCell>
             <TableCell>{row.success}</TableCell><TableCell>{row.failed}</TableCell>
             <TableCell>{row.cancelled}</TableCell><TableCell>{row.pending}</TableCell><TableCell>{row.archiveFailed}</TableCell>
-          </TableRow>)}</TableBody>
+          </TableRow>}</VirtualTableBody>
         </Table></div>}
       </details>}
       {tasks && <><Breakdown title="按账号对比" tasks={visibleTasks} entries={entries} dimension="accountId" label={accountLabel} />
