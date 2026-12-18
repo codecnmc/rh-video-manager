@@ -2,9 +2,11 @@ import { z } from 'zod'
 import { generationTargetSchema } from './generation-sources'
 import { validPromptDocument } from './prompt-document'
 
+export const videoDurationSchema = z.number().min(2).max(15).multipleOf(0.1)
+
 export const generationTimingSampleSchema = z.object({
   workflowLabel: z.string().trim().min(1).max(100),
-  duration: z.number().int().min(2).max(15),
+  duration: videoDurationSchema,
   aspectRatio: z.enum(['16:9', '9:16', '1:1']),
   resolution: z.enum(['480P', '720P', '1080P']),
   instance: z.enum(['default', 'plus', 'ultra']),
@@ -25,7 +27,7 @@ export const videoDraftSchema = z.object({
   description: z.string().max(20000),
   prompt: z.string().max(50000),
   promptDocument: z.string().max(200000).refine(validPromptDocument, '富文本草稿格式不正确'),
-  duration: z.number().int().min(2).max(15),
+  duration: videoDurationSchema,
   aspectRatio: z.enum(['16:9', '9:16', '1:1']),
   resolution: z.enum(['480P', '720P', '1080P']),
   instance: z.enum(['default', 'plus', 'ultra']),

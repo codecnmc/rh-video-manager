@@ -11,12 +11,13 @@ const config = { duration: 5, resolution: '720P' as const, aspectRatio: '16:9' a
 test('没有用户实测数据时不返回虚构耗时；空值和越界时长不参与估时', () => {
   assert.equal(estimateGenerationTime(config, undefined), null)
   assert.equal(estimateGenerationTime(config, []), null)
-  for (const duration of [Number.NaN, 0, 3, 16, 5.5, Number.POSITIVE_INFINITY]) {
+  for (const duration of [Number.NaN, 0, 1.9, 15.1, 5.55, Number.POSITIVE_INFINITY]) {
     assert.equal(estimateGenerationTime({ ...config, duration }, [sample]), null)
   }
 })
 
 test('仅按同一配置的实测基准线性换算成片时长，不宣称排队或总完成时间', () => {
+  assert.equal(estimateGenerationTime({ ...config, duration: 5.5 }, [sample])?.maxSeconds, 198)
   assert.deepEqual(estimateGenerationTime(config, [sample]), { minSeconds: 120, maxSeconds: 180, workflowLabel: sample.workflowLabel, scaled: false })
   assert.deepEqual(estimateGenerationTime({ ...config, duration: 10 }, [sample]), { minSeconds: 240, maxSeconds: 360, workflowLabel: sample.workflowLabel, scaled: true })
   assert.equal(estimateGenerationTime(config, [sample, { ...sample, minSeconds: 100, maxSeconds: 150 }])?.maxSeconds, 150)

@@ -6,7 +6,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import type { z } from 'zod'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { faCheck, faFloppyDisk, faTriangleExclamation, faPlay, faGear, faXmark } from '@fortawesome/free-solid-svg-icons'
-import { videoDraftSchema, type VideoDraft } from '@contracts/video'
+import { videoDraftSchema, videoDurationSchema, type VideoDraft } from '@contracts/video'
 import type { DraftReference } from '@contracts/references'
 import type { Asset } from '@contracts/assets'
 import { h3PromptSchema } from '@contracts/h3'
@@ -76,7 +76,7 @@ export function VideoInspector({ draft, projectId, saved, saving, externalChange
   const imageCount = references.data?.filter((reference) => reference.kind === 'image').length ?? 0
   const referencesKnown = !saved || references.data !== undefined
   // 自动档位是派生值，不写入表单，避免仅载入草稿或参考图就产生脏状态。
-  const effectiveInstance = referencesKnown && Number.isInteger(duration) && duration >= 2 && duration <= 15
+  const effectiveInstance = referencesKnown && videoDurationSchema.safeParse(duration).success
     ? selectInstanceTier({ duration, instance, instanceMode: mode }, imageCount) : instance
   useEffect(() => { form.reset(draft) }, [draft, form])
   useEffect(() => { onDirty(isDirty || dialogueDirty) }, [isDirty, dialogueDirty, onDirty])
@@ -198,7 +198,7 @@ export function VideoInspector({ draft, projectId, saved, saving, externalChange
             {sources.error && <p className="field-error">生成来源载入失败，请重新打开设置后核对</p>}
           </div>
           <div className="settings-grid">
-            <label htmlFor="video-duration">时长<Input id="video-duration" type="number" min={2} max={15} {...form.register('duration', { valueAsNumber: true })} /><span className="unit">秒</span></label>
+            <label htmlFor="video-duration">时长<Input id="video-duration" type="number" min={2} max={15} step={0.1} {...form.register('duration', { valueAsNumber: true })} /><span className="unit">秒</span></label>
             <div className="parameter-field"><label htmlFor="video-aspect-ratio">画面比例</label>
               <Select value={aspectRatio} disabled={saving || generation.pending} onValueChange={(value) => form.setValue('aspectRatio', videoDraftSchema.shape.aspectRatio.parse(value), { shouldDirty: true, shouldValidate: true })}>
                 <SelectTrigger id="video-aspect-ratio"><SelectValue /></SelectTrigger><SelectContent>{['16:9', '9:16', '1:1'].map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent>
@@ -211,7 +211,7 @@ export function VideoInspector({ draft, projectId, saved, saving, externalChange
           {(supportsCombat || form.watch('combatEnabled')) && <label className="check-field"><Checkbox checked={form.watch('combatEnabled') ?? false}
             disabled={!supportsCombat && !form.watch('combatEnabled') || saving || generation.pending}
             onCheckedChange={(checked) => form.setValue('combatEnabled', checked === true, { shouldDirty: true })} />武打增强（加速工作流）</label>}
-          {form.formState.errors.duration && <p className="field-error">时长须为 2–15 秒</p>}
+          {form.formState.errors.duration && <p className="field-error">时长须为 2–15 秒，最多一位小数</p>}
           <div className="parameter-field"><label htmlFor="video-shot-continuity">当前镜头</label>
             <Select value={form.watch('shotContinuity') ?? 'independent'} disabled={saving || generation.pending} onValueChange={(value) => form.setValue('shotContinuity', videoDraftSchema.shape.shotContinuity.parse(value), { shouldDirty: true, shouldValidate: true })}>
               <SelectTrigger id="video-shot-continuity"><SelectValue /></SelectTrigger><SelectContent>
