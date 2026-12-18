@@ -22,6 +22,7 @@ export interface GenerationRecord {
 }
 
 export interface GenerationRepository {
+  listPreviews?(): PreviewSnapshot[]
   findById?(id: string): GenerationRecord | undefined
   list(): GenerationRecord[]
   save(record: GenerationRecord): void

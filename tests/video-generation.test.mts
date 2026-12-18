@@ -357,7 +357,7 @@ test('手动解除本地占位须匹配任务，保留远端状态、监听和�
   assert.equal(app.creates, 1)
 })
 
-test('取消受理自动解除本地占位，保留远端状态与保护，随后可直接重新提交', async () => {
+test('取消受理自动解除本地占位和账号编辑保护，保留远端观测状态', async () => {
   const app = setup()
   const initial = await app.service.submit(app.input)
   const { sampling: _sampling, draft: _draft, final: _final, ...state } = initial
@@ -370,7 +370,8 @@ test('取消受理自动解除本地占位，保留远端状态与保护，随�
   assert.equal(saved.remoteStatus, initial.remoteStatus)
   assert.equal(saved.manualCancellationConfirmedAt, undefined)
   assert.equal(saved.completedAt, undefined)
-  assert.equal(app.service.hasPending(app.input.projectId, app.input.draftId), true)
+  assert.equal(app.service.hasPending(app.input.projectId, app.input.draftId), false)
+  assert.doesNotThrow(() => app.service.assertAccountEditable(initial.accountId, false))
   app.service.onPreview({ type: 'state', state: { ...state, cancelState: 'requested' } })
   assert.equal(app.records.get(initial.id)!.preview.localReservationReleasedAt, acceptedAt)
   await app.service.submit({ ...app.input, requestId: randomUUID() })
@@ -389,7 +390,7 @@ for (const cancelState of ['requesting', 'rejected', 'uncertain'] as const) {
   })
 }
 
-test('恢复历史取消回执自动解除占位并保留监听，平台满额仍拒绝创建', async () => {
+test('恢复历史取消回执解除占位且不恢复监听，平台满额仍拒绝创建', async () => {
   const app = setup()
   const initial = await app.service.submit(app.input)
   const record = app.records.get(initial.id)!
@@ -399,7 +400,7 @@ test('恢复历史取消回执自动解除占位并保留监听，平台满额�
   app.service.restore()
   const releasedAt = app.records.get(initial.id)!.preview.localReservationReleasedAt
   assert.ok(releasedAt)
-  assert.equal(app.restored, 2)
+  assert.equal(app.restored, 1)
   assert.equal(app.creates, 1)
   app.service.restore()
   assert.equal(app.records.get(initial.id)!.preview.localReservationReleasedAt, releasedAt)
@@ -409,13 +410,13 @@ test('恢复历史取消回执自动解除占位并保留监听，平台满额�
   assert.equal(app.creates, 1)
 })
 
-test('取消回执仍保留删除等可靠性保护，已确认取消后解除且恢复不再监听', async () => {
+test('取消回执解除本地未完成限制，恢复不再监听', async () => {
   const app = setup()
   await app.service.submit(app.input)
   const record = app.records.get(app.input.requestId)!
   record.preview.cancelState = 'requested'
   app.records.set(record.id, record)
-  assert.equal(app.service.hasPending(app.input.projectId, app.input.draftId), true)
+  assert.equal(app.service.hasPending(app.input.projectId, app.input.draftId), false)
   record.preview.remoteStatus = 'cancelled'
   record.preview.connection = 'completed'
   record.preview.completedAt = new Date().toISOString()

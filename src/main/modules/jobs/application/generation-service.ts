@@ -70,6 +70,7 @@ export class GenerationService {
   }
 
   list(): PreviewSnapshot[] {
+    if (this.repository.listPreviews) return this.repository.listPreviews()
     const jobs = this.repository.list()
     return jobs.map((job) => ({ ...job.preview, continuitySourceJobId: this.continuitySource(job, jobs) }))
   }
@@ -168,22 +169,20 @@ export class GenerationService {
       }
     }
   }
-  assertAccountEditable(accountId: string, keyOnly: boolean): void {
+  assertAccountEditable(accountId: string, _keyOnly: boolean): void {
     const pending = this.repository.list().filter(({ preview }) => preview.accountId === accountId && !terminal(preview))
     if (!pending.length) return
-    // 仅换 Key 可继续核对已受理取消的任务。手动释放占位本身不足以放行。
+    // 平台已受理的 RH 取消不再阻止账号启停或编辑；手动释放占位仍不等于取消。
     const blocking = pending.filter(({ phase, preview }) => !(phase === 'accepted' &&
-      preview.provider !== 'comfyui' && preview.taskId && preview.cancelState === 'requested' &&
-      preview.localReservationReleasedAt))
+      preview.provider !== 'comfyui' && preview.taskId && preview.cancelState === 'requested'))
     if (blocking.length) {
       const task = blocking[0]
       throw new Error(`该账号仍有 ${blocking.length} 条未完成或受理待核对的视频任务（如 ${task.preview.taskId || task.id}），暂不能修改账号配置`)
     }
-    if (!keyOnly) throw new Error(`该账号有 ${pending.length} 条取消已受理、远端终态待核对的任务，请在任务队列“已取消”中查看。目前仅可替换同一账号的 API Key`)
   }
 
   hasPending(projectId?: string, draftId?: string, accountId?: string, workflowConfigId?: string): boolean {
-    return this.repository.list().some((job) => !terminal(job.preview) &&
+    return this.repository.list().some((job) => !terminal(job.preview) && !(job.phase === 'accepted' && job.preview.provider !== 'comfyui' && job.preview.taskId && job.preview.cancelState === 'requested') &&
       (!projectId || job.preview.projectId === projectId) && (!draftId || job.preview.draftId === draftId) &&
       (!accountId || job.preview.accountId === accountId) && (!workflowConfigId || job.preview.workflowConfigId === workflowConfigId))
   }
@@ -207,7 +206,7 @@ export class GenerationService {
   }
 
   private publish(job: GenerationRecord): void {
-    job.preview.continuitySourceJobId = this.continuitySource(job, this.repository.list())
+    job.preview.continuitySourceJobId = job.draft.shotContinuity === 'continuous' ? this.continuitySource(job, this.repository.list()) : undefined
     this.repository.save(job)
     const { sampling: _sampling, draft: _draft, final: _final, ...state } = job.preview
     this.emit({ type: 'state', state })
@@ -453,11 +452,15 @@ export class GenerationService {
       }
       job.preview.requestedDuration ??= job.draft.duration
       if (this.releaseAcceptedCancellation(job)) this.publish(job)
+      if (job.preview.provider !== 'comfyui' && job.preview.cancelState === 'requested') {
+        job.preview = { ...job.preview, connection: 'completed', stage: '已取消', notice: '平台已接受取消请求，不再自动核实；不保证退款' }
+        this.publish(job)
+      }
       if (job.preview.finalArchive?.status !== 'ready') job.preview.finalArchive = undefined
       if (job.preview.continuityReference?.status === 'processing') job.preview.continuityReference = undefined
       this.archiveFinal(job)
       this.prepareContinuity(job)
-      if (job.preview.remoteStatus === 'cancelled' || job.preview.manualCancellationConfirmedAt) continue
+      if (job.preview.remoteStatus === 'cancelled' || job.preview.manualCancellationConfirmedAt || job.preview.provider !== 'comfyui' && job.preview.cancelState === 'requested') continue
       if (terminal(job.preview)) {
         // 历史任务只重新查询结果和耗时；使用原角色快照，不以当前线上图猜历史节点。
         if (job.preview.taskId && (!job.preview.final || job.preview.executionSeconds === undefined)) this.listen(job)

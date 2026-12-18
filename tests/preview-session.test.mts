@@ -232,7 +232,7 @@ test('取消接口成功只记录回执时间，不伪造终态；重复请求�
 for (const status of ['CANCELLED', 'CANCELED', ' cancelled ', 'canceled']) {
   test(`V2 ${status} 确认为取消终态，保留采样且不再查询输出`, { timeout: 2000 }, async () => {
     const originalFetch = globalThis.fetch
-    const state = { ...initial(), cancelState: 'requested' as const, remoteStatus: 'unknown' as const }
+    const state = { ...initial(), remoteStatus: 'unknown' as const }
     state.sampling = { source: 'https://rh-images.xiaoyaoyou.com/preview.png', mime: 'image/png', receivedAt: '2026-10-21T00:00:00.000Z' }
     let calls = 0
     globalThis.fetch = async (url) => {
@@ -259,7 +259,7 @@ for (const status of ['CANCELLED', 'CANCELED', ' cancelled ', 'canceled']) {
   })
 }
 
-test('未知远端状态即使已有取消回执也不当成已取消', { timeout: 2000 }, async () => {
+test('恢复取消回执保留原远端状态且不伪造远端终态', { timeout: 2000 }, async () => {
   const originalFetch = globalThis.fetch
   const state = { ...initial(), cancelState: 'requested' as const }
   globalThis.fetch = async () => new Response(JSON.stringify({ taskId: state.taskId, status: 'UNRECOGNIZED', results: null }))
@@ -267,15 +267,15 @@ test('未知远端状态即使已有取消回执也不当成已取消', { timeou
   try {
     await new Promise<void>((resolve) => {
       session = new RunningHubPreviewSession({ initial: state, credential: 'test-only-key', workflowDefinition: definition,
-        emit: (event) => { if (event.type === 'state' && event.state.remoteStatus === 'unknown') resolve() } })
+        emit: (event) => { if (event.type === 'state' && event.state.connection === 'completed') resolve() } })
       session.start()
     })
-    assert.equal(session!.snapshot().remoteStatus, 'unknown')
+    assert.equal(session!.snapshot().remoteStatus, state.remoteStatus)
     assert.equal(session!.snapshot().completedAt, undefined)
   } finally { session?.stop(); globalThis.fetch = originalFetch }
 })
 
-test('取消受理后立即查询终态，不等待预览接口，确认取消后停止占位状态', { timeout: 2000 }, async () => {
+test('取消受理后立即结束监听，不再查询终态或输出接口', { timeout: 2000 }, async () => {
   const originalFetch = globalThis.fetch
   const state = { ...initial(), remoteStatus: 'running' as const }
   const calls: string[] = []
@@ -293,28 +293,27 @@ test('取消受理后立即查询终态，不等待预览接口，确认取消�
   try {
     await session.cancel()
     await completed
-    assert.equal(session.snapshot().remoteStatus, 'cancelled')
+    assert.equal(session.snapshot().remoteStatus, 'running')
     assert.equal(session.snapshot().cancelState, 'requested')
-    assert.ok(session.snapshot().completedAt)
-    assert.deepEqual(calls, ['/task/openapi/cancel', '/openapi/v2/query'])
+    assert.equal(session.snapshot().completedAt, undefined)
+    assert.deepEqual(calls, ['/task/openapi/cancel'])
   } finally { session.stop(); globalThis.fetch = originalFetch }
 })
 
-test('取消待确认时不访问输出接口，未知状态不伪造终态并定时核对', { timeout: 2000 }, async () => {
+test('历史取消回执恢复时不访问任何远端接口，也不重新核实', { timeout: 2000 }, async () => {
   const originalFetch = globalThis.fetch
   const state = { ...initial(), cancelState: 'requested' as const }
   let finish: (() => void) | undefined
   const checked = new Promise<void>((resolve) => { finish = resolve })
   globalThis.fetch = async (url) => {
-    assert.ok(String(url).endsWith('/query'))
-    return new Response(JSON.stringify({ taskId: state.taskId, status: 'UNRECOGNIZED' }))
+    throw new Error(`不应查询 ${String(url)}`)
   }
   const session = new RunningHubPreviewSession({ initial: state, credential: 'test-only-key', workflowDefinition: definition,
     emit: (event) => { if (event.type === 'state' && event.state.stage === '已取消') finish?.() } })
   try {
     session.start()
     await checked
-    assert.equal(session.snapshot().remoteStatus, 'unknown')
+    assert.equal(session.snapshot().remoteStatus, state.remoteStatus)
     assert.equal(session.snapshot().completedAt, undefined)
     assert.match(session.snapshot().notice, /平台已接受取消请求/)
   } finally { session.stop(); globalThis.fetch = originalFetch }

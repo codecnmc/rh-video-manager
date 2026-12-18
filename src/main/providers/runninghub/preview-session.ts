@@ -68,8 +68,9 @@ export class RunningHubPreviewSession implements PreviewSession {
   start(): void { void this.initialize() }
 
   private async initialize(): Promise<void> {
-    if (this.state.remoteStatus === 'cancelled') {
-      this.update({ connection: 'completed', stage: '远端任务已取消', notice: '' })
+    if (this.state.remoteStatus === 'cancelled' || this.state.cancelState === 'requested') {
+      this.update({ connection: 'completed', stage: this.state.cancelState === 'requested' ? '已取消' : '远端任务已取消',
+        notice: this.state.cancelState === 'requested' ? '平台已接受取消请求，不再自动核实；不保证退款' : '' })
       this.credential = ''
       return
     }
@@ -144,10 +145,10 @@ export class RunningHubPreviewSession implements PreviewSession {
   }
 
   private async pollOnce(): Promise<void> {
-    if (this.stopped) return
+    if (this.stopped || this.state.cancelState === 'requested') return
     try {
       const result = querySchema.parse(await this.request('/openapi/v2/query', { taskId: this.state.taskId }))
-      if (this.stopped) return
+      if (this.stopped || this.snapshot().cancelState === 'requested') return
       if (result.taskId !== this.state.taskId) {
         this.log({ event: 'query', reason: 'task-mismatch' })
         throw new Error('查询返回任务不匹配')
@@ -254,12 +255,7 @@ export class RunningHubPreviewSession implements PreviewSession {
         return
       }
       // 取消受理后只核对任务终态，预览输出接口不可用不能拖慢取消确认。
-      if (this.state.cancelState === 'requested') {
-        this.update({ connection: 'connected', stage: '已取消', notice: '平台已接受取消请求，本地占位已释放；不保证退款' })
-        this.failures = 0
-        if (!this.stopped) this.timer = setTimeout(() => void this.poll(), 3000)
-        return
-      }
+      if (this.state.cancelState === 'requested') return
       const canPreview = this.workflow && (this.workflow.samplingNodes.length > 0 || this.workflow.videoOutputs.length > 0)
       if (!canPreview) this.update({ connection: 'connected', stage: remoteStatus === 'queued' ? '远端排队中' : '正在查询远端任务' })
       if (canPreview && (!this.socket || this.socket.readyState === WebSocket.CLOSED)) {
@@ -284,6 +280,7 @@ export class RunningHubPreviewSession implements PreviewSession {
     } catch (error) {
       if (this.stopped) return
       this.log({ event: 'query', reason: error instanceof z.ZodError ? 'schema' : 'network' })
+      if (this.snapshot().cancelState === 'requested') return
       this.failures += 1
       if (terminal.has(this.state.remoteStatus) && this.failures >= 3) {
         this.update({ connection: 'completed', notice: '保留已确认的任务终态，结果补查失败；请检查原账号权限或平台结果有效期' })
@@ -299,7 +296,7 @@ export class RunningHubPreviewSession implements PreviewSession {
           : '查询或预览连接不可用，将继续查询；如持续失败请检查 Key、任务归属及平台连接支持'
       })
     }
-    if (!this.stopped) this.timer = setTimeout(() => void this.poll(), Math.min(30000, 5000 * Math.max(1, this.failures)))
+    if (!this.stopped && this.snapshot().cancelState !== 'requested') this.timer = setTimeout(() => void this.poll(), Math.min(30000, 5000 * Math.max(1, this.failures)))
   }
 
   private openSocket(url: string): void {
@@ -334,7 +331,7 @@ export class RunningHubPreviewSession implements PreviewSession {
   }
 
   private receive(value: unknown): void {
-    if (this.state.remoteStatus === 'cancelled') return
+    if (this.state.remoteStatus === 'cancelled' || this.state.cancelState === 'requested') return
     const result = eventSchema.safeParse(value)
     if (!result.success) return
     const { type, data } = result.data
@@ -368,8 +365,8 @@ export class RunningHubPreviewSession implements PreviewSession {
   }
 
   private async requestCancel(): Promise<void> {
+    if (!this.stopped && this.state.cancelState === 'requested') return
     if (this.stopped || terminal.has(this.state.remoteStatus) || !this.credential) throw new Error('该任务不能再请求取消')
-    if (this.state.cancelState === 'requested') return
     this.update({ cancelState: 'requesting' })
     try {
       const response = z.object({ code: z.number() }).parse(await this.request('/task/openapi/cancel', {
@@ -380,13 +377,13 @@ export class RunningHubPreviewSession implements PreviewSession {
         this.update({ cancelState: 'rejected', notice: '取消被平台拒绝，请核对原账户和任务；任务状态继续查询' })
         throw new Error('平台未接受取消请求')
       }
-      this.update({ cancelState: 'requested', cancelRequestedAt: new Date().toISOString(), stage: '已取消', notice: '平台已接受取消请求，本地占位已释放；不保证退款' })
+      this.update({ cancelState: 'requested', cancelRequestedAt: new Date().toISOString(), connection: 'completed', stage: '已取消', notice: '平台已接受取消请求，本地占位已释放；不再自动核实，不保证退款' })
       if (this.timer) clearTimeout(this.timer)
       if (this.handshakeTimer) clearTimeout(this.handshakeTimer)
       this.socket?.close()
       this.socket = null
-      if (this.polling) this.repollRequested = true
-      else void this.poll()
+      this.repollRequested = false
+      this.credential = ''
     } catch {
       if (terminal.has(this.state.remoteStatus) || this.stopped) return
       if (this.state.cancelState !== 'rejected') this.update({ cancelState: 'uncertain', notice: '取消结果不明，继续查询；请勿重复生成' })

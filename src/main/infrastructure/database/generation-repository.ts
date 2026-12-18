@@ -39,6 +39,15 @@ export class SqliteGenerationRepository implements GenerationRepository {
         }
       })
   }
+  listPreviews() {
+    // 列表仅读取预览投影，不为展示任务队列解码历史提示词、工作流和引用快照。
+    try {
+      return this.database.prepare("SELECT json_extract(snapshot, '$.preview') AS preview FROM generation_jobs ORDER BY created_at DESC, id").all()
+        .map((row) => previewSnapshotSchema.parse(JSON.parse(String(row.preview)) as unknown))
+    } catch {
+      throw Object.assign(new Error('视频任务快照格式不兼容'), { code: 'GENERATION_SNAPSHOT_INVALID' })
+    }
+  }
   save(record: GenerationRecord): void {
     recordSchema.parse(record)
     if (this.samplingFiles && record.preview.sampling?.source.startsWith('data:')) {
