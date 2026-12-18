@@ -18,6 +18,17 @@ function inspect(graph: ReturnType<typeof nativeGraph>) {
   return inspectWorkflowPreview({ code: 0, data: { prompt: JSON.stringify(graph) } })
 }
 
+test('只有唯一有效成片的明确标识启用下载后终止，快照恢复保留标识', () => {
+  const graph = nativeGraph()
+  assert.equal(inspect(graph).capabilities.stopAfterFinalDownload, undefined)
+  graph.output!.inputs.filename_prefix = 'video/H3-accelerated__WB_STOP_AFTER_FINAL_V1'
+  const definition = inspect(graph)
+  assert.equal(definition.capabilities.stopAfterFinalDownload, true)
+  assert.equal(restoreWorkflowPreviewDefinition(definition).capabilities.stopAfterFinalDownload, true)
+  graph.second = { class_type: 'VHS_VideoCombine', inputs: { filename_prefix: 'unclassified', format: 'video/h264-mp4' } }
+  assert.equal(inspect(graph).capabilities.stopAfterFinalDownload, undefined)
+})
+
 test('原生 H3 唯一完整输出识别为成片，快照恢复及结果匹配保持角色', () => {
   const definition = inspect(nativeGraph())
   assert.deepEqual(definition.capabilities, { status: 'ready', sampling: false, draft: false, final: true, unclassifiedOutputs: 0 })

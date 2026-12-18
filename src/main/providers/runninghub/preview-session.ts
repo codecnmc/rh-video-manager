@@ -163,6 +163,15 @@ export class RunningHubPreviewSession implements PreviewSession {
       this.update({ remoteStatus,
         ...(remoteStatus === 'running' && !this.state.runningObservedAt ? { runningObservedAt: now } : {}),
         ...(terminal.has(remoteStatus) && !this.state.completedAt ? { completedAt: now } : {}) })
+      // 标记工作流可在等待段返回成片；只接纳平台直链，不拼接 /view 或猜测文件位置。
+      if (!terminal.has(remoteStatus) && this.workflow?.capabilities.stopAfterFinalDownload) {
+        for (const output of result.results ?? []) {
+          const role = output.nodeId ? this.workflow.videoOutputs.find((item) => item.nodeId === output.nodeId)?.kind
+            : classifyWorkflowVideo(output.url, this.workflow)
+          if (role === 'final' && output.outputType.toLowerCase() === 'mp4' && allowedMediaUrl(output.url)
+            && this.state.final?.source !== output.url) this.media('final', { source: output.url, mime: 'video/mp4', receivedAt: now })
+        }
+      }
       if (remoteStatus === 'cancelled') {
         this.update({ connection: 'completed', stage: '远端任务已取消', notice: '' })
         if (this.handshakeTimer) clearTimeout(this.handshakeTimer)

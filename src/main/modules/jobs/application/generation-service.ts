@@ -249,12 +249,26 @@ export class GenerationService {
       this.emit({ type: 'state', state: { ...state, notice: '采样归档失败，请检查磁盘空间和目录权限；当前画面仅在本次会话保留' } })
     }
     this.archiveFinal(job)
+    this.stopAfterFinalDownload(job)
     this.prepareContinuity(job)
     if (event.type === 'state') {
       const { sampling: _sampling, draft: _draft, final: _final, ...state } = job.preview
       return { type: 'state', state }
     }
     return event
+  }
+
+  private stopAfterFinalDownload(job: GenerationRecord): void {
+    const preview = job.preview
+    // 只有 RH 的显式标记工作流，且完整归档已落库，才允许提前取消；失败或不明不自动重试。
+    if (this.stopped || this.snapshotPaused || preview.provider === 'comfyui' || !preview.capabilities.stopAfterFinalDownload
+      || terminal(preview) || preview.cancelState !== 'none' || preview.finalArchive?.status !== 'ready'
+      || !preview.finalArchive.assetId || preview.finalArchive.source !== preview.final?.source) return
+    try {
+      const session = this.previews.get(job.id)
+      if (terminal(session.snapshot()) || session.snapshot().cancelState !== 'none') return
+      void session.cancel().catch(() => { /* 原监听保存取消拒绝或结果不明，继续核对远端状态。 */ })
+    } catch { /* 监听尚未恢复时，由后续状态事件再次检查，不另建取消连接。 */ }
   }
 
   private archiveFinal(job: GenerationRecord): void {
@@ -281,6 +295,7 @@ export class GenerationService {
       if (!current) return
       current.preview.finalArchive = { status: 'ready', source: media.source, attempts, assetId }
       this.publish(current)
+      this.stopAfterFinalDownload(current)
       this.prepareContinuity(current)
     }).catch(() => {
       if (this.stopped) return

@@ -38,6 +38,10 @@ export function parseSampling(value: unknown, definition: WorkflowPreviewDefinit
 }
 
 const outputSchema = z.object({
+  video_url: z.union([z.string(), z.array(z.string()).max(100)]).optional(),
+  images: z.array(z.object({
+    url: z.string().optional(), cos_url: z.string().optional(), fileUrl: z.string().optional()
+  }).passthrough()).optional(),
   gifs: z.array(z.object({
     url: z.string().optional(), cos_url: z.string().optional(), fileUrl: z.string().optional()
   }).passthrough()).optional(),
@@ -50,7 +54,9 @@ export function parseOutput(node: string, output: unknown, definition: WorkflowP
   const kind = definition.videoOutputs.find((candidate) => candidate.nodeId === node)?.kind
   const parsed = outputSchema.safeParse(output)
   if (!kind || !parsed.success) return null
-  const candidates = [...(parsed.data.gifs ?? []), ...(parsed.data.videos ?? [])]
+  const direct = parsed.data.video_url
+  const candidates = [...(parsed.data.gifs ?? []), ...(parsed.data.videos ?? []), ...(parsed.data.images ?? []),
+    ...(typeof direct === 'string' ? [direct] : direct ?? []).map((url) => ({ url, cos_url: undefined, fileUrl: undefined }))]
   for (const candidate of candidates) {
     const source = candidate.cos_url ?? candidate.url ?? candidate.fileUrl
     if (source && allowedMediaUrl(source)) return { kind, media: { source, mime: 'video/mp4', receivedAt: new Date().toISOString() } }

@@ -64,8 +64,61 @@ function setup(archive: FinalVideoArchive) {
   const previews = new PreviewService(unavailable, (event) => events.push(event))
   const service = new GenerationService(repository, { draft: unavailable, references: unavailable, workflow: unavailable, credential: unavailable, capacity: unavailable },
     { inspectPreview: unavailable, prepare: unavailable }, previews, (event) => events.push(event), archive)
-  return { job, service, repository, events }
+  return { job, service, repository, previews, events }
 }
+
+test('RH 标记工作流等待成片归档落库后才取消，重复事件不重复取消', async (context) => {
+  let finish: ((assetId: string) => void) | undefined
+  const app = setup({ save: () => new Promise<string>((resolve) => { finish = resolve }) })
+  app.job.preview.remoteStatus = 'running'
+  app.job.preview.provider = 'runninghub'
+  app.job.preview.capabilities.stopAfterFinalDownload = true
+  app.repository.save(app.job)
+  let cancellations = 0
+  let requested = false
+  context.mock.method(app.previews, 'get', () => ({
+    snapshot: () => ({ ...app.job.preview, cancelState: requested ? 'requested' as const : 'none' as const }),
+    start() {}, stop() {},
+    cancel: async () => {
+      assert.equal(app.repository.list()[0]!.preview.finalArchive?.status, 'ready')
+      cancellations += 1
+      requested = true
+    }
+  }))
+  try {
+    const event: PreviewEvent = { type: 'media', id: app.job.id, kind: 'final', media: app.job.preview.final! }
+    app.service.onPreview(event)
+    assert.equal(cancellations, 0)
+    assert.equal(app.repository.list()[0]!.preview.finalArchive?.status, 'downloading')
+    finish!(randomUUID())
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(cancellations, 1)
+    app.service.onPreview(event)
+    assert.equal(cancellations, 1)
+    assert.equal(app.repository.list()[0]!.preview.remoteStatus, 'running')
+  } finally { app.service.stop() }
+})
+
+test('普通 RH、本地 ComfyUI、远端已结束和取消不明的任务不自动取消', async (context) => {
+  for (const mode of ['ordinary', 'comfyui', 'terminal', 'uncertain', 'failed-download']) {
+    const app = setup({ save: async () => {
+      if (mode === 'failed-download') throw new Error('offline')
+      return randomUUID()
+    } })
+    app.job.preview.remoteStatus = mode === 'terminal' ? 'success' : 'running'
+    app.job.preview.provider = mode === 'comfyui' ? 'comfyui' : 'runninghub'
+    app.job.preview.capabilities.stopAfterFinalDownload = mode !== 'ordinary'
+    app.job.preview.cancelState = mode === 'uncertain' ? 'uncertain' : 'none'
+    app.repository.save(app.job)
+    let cancellations = 0
+    context.mock.method(app.previews, 'get', () => ({ snapshot: () => app.job.preview, start() {}, stop() {}, cancel: async () => { cancellations += 1 } }))
+    try {
+      app.service.onPreview({ type: 'media', id: app.job.id, kind: 'final', media: app.job.preview.final! })
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      assert.equal(cancellations, 0, mode)
+    } finally { app.service.stop() }
+  }
+})
 
 test('恢复已成功任务立即归档，重复远端事件不重复保存、不覆盖本地就绪状态', async () => {
   let calls = 0
