@@ -13,7 +13,7 @@ export function mcpAuthorizationSummary(preferences: AssetMcpPreferences, projec
     `生图提交：${preferences.imageSubmissionEnabled && preferences.imageGenerationEnabled && preferences.writeEnabled ? '允许自动排队执行；参考图片将发送至自动选中的启用账号服务，可能消耗其额度。不设金额或提交次数额度，不逐次弹窗；受理不明不会换账号重提' : '未授权'}`,
     `有效期：${minutes === -1 ? '不限时，关闭连接或退出应用后失效' : `${minutes} 分钟`}`,
     ...(preferences.writeEnabled ? [`导入目录：${preferences.importDirectory || '开启前另行选择；取消则不开启'}`] : []),
-    video ? '视频提交仅限本次连接，允许 ' + video.names.join('、') + '。最多 ' + video.limit + ' 条，入队即计数，取消或失败仍计数。参考素材会上传，可能扣费，逐段自动执行。关闭或到期后待提交任务暂停。' : '视频付费生成未授权',
+    video ? '视频提交仅限本次连接，允许 ' + video.names.join('、') + (video.limit === -1 ? '。不限提交数量。' : '。最多 ' + video.limit + ' 条，入队即计数，取消或失败仍计数。') + '参考素材会上传，可能扣费，逐段自动执行。关闭或到期后待提交任务暂停。' : '视频付费生成未授权',
     '不包含删除、恢复、更改工程或剧本归属、账号配置、混音或成片导出。',
     '确认开启本次 MCP 授权？'
   ]

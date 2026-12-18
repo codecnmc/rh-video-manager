@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { videoSubmissionLimitSchema } from './mcp-video'
 
 export const defaultMcpName = 'video_workspace_assets'
 export const mcpNameSchema = z.string().regex(/^[A-Za-z0-9_-]{1,48}$/, '连接名称限 1–48 个英文字母、数字、下划线或短横线')
@@ -7,7 +8,7 @@ export const assetMcpTokenSchema = z.string().min(32).max(128).regex(/^[A-Za-z0-
 export const startAssetMcpSchema = z.object({
   videoSubmission: z.object({
     workflowIds: z.array(z.string().uuid()).min(1).max(100),
-    limit: z.number().int().min(1).max(1000)
+    limit: videoSubmissionLimitSchema.default(-1)
   }).optional(),
   publicVoicesEnabled: z.boolean().default(false),
   projectId: z.string().uuid().nullable(), allProjects: z.boolean().default(false), writeEnabled: z.boolean(),

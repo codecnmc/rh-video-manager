@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button'
 import { desktop, unwrap } from '@/shared/lib/desktop'
 import { defaultMcpName, mcpNameSchema, type AssetMcpPreferences } from '@contracts/mcp'
 import { mcpAuthorizationSummary } from './authorization-summary'
+import { videoSubmissionLimitSchema } from '@contracts/mcp-video'
 import './mcp.css'
 
 export function AssetMcpPanel({ projectId, projects, onNotice }: {
@@ -26,7 +27,7 @@ export function AssetMcpPanel({ projectId, projects, onNotice }: {
   const [token, setToken] = useState('')
   const current = status.data
   const [videoEnabled, setVideoEnabled] = useState(false)
-  const [videoLimit, setVideoLimit] = useState('1')
+  const [videoLimit, setVideoLimit] = useState('-1')
   const [videoIds, setVideoIds] = useState<string[]>([])
   const videoOptions = useQuery({
     queryKey: ['mcp-video-workflows'], enabled: videoEnabled && !current?.enabled, retry: false,
@@ -61,7 +62,7 @@ export function AssetMcpPanel({ projectId, projects, onNotice }: {
       <dt>剧本库</dt><dd>{current.scriptLibraryEnabled ? current.writeEnabled ? '授权项目内读写（不含删除）' : '授权项目内只读' : '未授权'}</dd>
       <dt>排片剪辑库</dt><dd>{current.assemblyEnabled ? current.writeEnabled ? '授权项目内读写（不含工程删除、生成或导出）' : '授权项目内只读' : '未授权'}</dd>
       <dt>素材生成</dt><dd>{current.imageGenerationEnabled ? current.writeEnabled ? '查询、诊断、创建待提交节点及恢复已有图片下载（不含生图提交）' : '只读任务、结果及脱敏网络诊断' : '未授权'}</dd>
-      <dt>视频提交</dt><dd>{current.videoSubmission ? '剩余 ' + current.videoSubmission.remaining + ' / ' + current.videoSubmission.limit + ' 条 · ' + current.videoSubmission.workflows.join('、') : '未授权'}</dd>
+      <dt>视频提交</dt><dd>{current.videoSubmission ? (current.videoSubmission.limit === -1 ? '不限数量' : '剩余 ' + current.videoSubmission.remaining + ' / ' + current.videoSubmission.limit + ' 条') + ' · ' + current.videoSubmission.workflows.join('、') : '未授权'}</dd>
       <dt>生图提交</dt><dd>{current.imageSubmissionEnabled ? '允许自动排队执行、切换空闲账号；不逐次确认，可能消耗服务额度' : '未授权'}</dd>
       <dt>授权目录</dt><dd>{current.importDirectory || '未授权'}</dd><dt>到期时间</dt><dd>{current.expiresAt ? new Date(current.expiresAt).toLocaleString('zh-CN') : '不限时（关闭连接或退出应用后失效）'}</dd>
       </dl>
@@ -89,6 +90,7 @@ export function AssetMcpPanel({ projectId, projects, onNotice }: {
           const projectName = projects.find((item) => item.id === project)?.name ?? '所选项目'
           const selected = videoOptions.data?.filter((item) => videoIds.includes(item.id)) ?? []
           if (videoEnabled && (!draft.writeEnabled || !selected.length || selected.length !== videoIds.length)) throw new Error('请选择可用的视频工作流')
+          if (videoEnabled && !videoSubmissionLimitSchema.safeParse(Number(videoLimit)).success) throw new Error('本次提交上限须为 -1 或 1–1000 的整数')
           const video = videoEnabled ? { names: selected.map((item) => item.name), limit: Number(videoLimit) } : undefined
           if (!(await confirmAction(mcpAuthorizationSummary(draft, projectName, duration, video)))) return
           unwrap(await desktop().startAssetMcp({ projectId: draft.allProjects ? null : project, allProjects: draft.allProjects,
@@ -98,7 +100,7 @@ export function AssetMcpPanel({ projectId, projects, onNotice }: {
           setToken('')
           setVideoEnabled(false)
           setVideoIds([])
-          setVideoLimit('1')
+          setVideoLimit('-1')
         })
       }}><fieldset disabled={busy || status.isPending || !draft}>
         <div className="mcp-field"><label className="field-label" htmlFor="mcp-project">授权范围</label><SelectField id="mcp-project" required value={draft?.allProjects ? '__all__' : project} onChange={(event) => {
@@ -121,8 +123,8 @@ export function AssetMcpPanel({ projectId, projects, onNotice }: {
           setVideoIds([])
         }} />本次连接允许 MCP 提交视频（上传参考素材并自动排队，可能扣费）</label>
         {videoEnabled && <>
-          <div className="mcp-field"><label className="field-label" htmlFor="video-limit">本次提交上限（条）</label>
-            <Input id="video-limit" type="number" required min={1} max={1000} step={1} value={videoLimit} onChange={(event) => setVideoLimit(event.target.value)} /></div>
+          <div className="mcp-field"><label className="field-label" htmlFor="video-limit">本次提交上限（条，-1 为不限数量）</label>
+            <Input id="video-limit" type="number" required min={-1} max={1000} step={1} value={videoLimit} onChange={(event) => setVideoLimit(event.target.value)} /></div>
           {videoOptions.isPending ? <p>正在读取视频工作流…</p> : videoOptions.error ? <p role="alert">{videoOptions.error.message}</p>
             : !videoOptions.data?.length ? <p>请先启用视频工作流和对应账号或连接。</p> : videoOptions.data.map((item) =>
               <label className="checkbox-label" key={item.id}><CheckboxField checked={videoIds.includes(item.id)} onChange={(event) => {

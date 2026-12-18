@@ -1,4 +1,4 @@
-import type { McpVideoBatch } from '../../../../shared/contracts/mcp-video'
+import { videoSubmissionLimitSchema, type McpVideoBatch } from '../../../../shared/contracts/mcp-video'
 import type { SubmitGeneration } from '../../../../shared/contracts/generation'
 import type { GenerationContext, GenerationRecord } from '../ports/generation'
 
@@ -16,6 +16,7 @@ export class VideoSubmissionGrant {
     private readonly loads: () => Map<string, number>,
     private readonly pause: (grantId: string) => void,
     private readonly enqueue: (input: SubmitGeneration, audit: Audit, check: (assetIds: string[]) => void) => Promise<unknown>) {
+    videoSubmissionLimitSchema.parse(limit)
     const available = context.videoRoutes?.() ?? []
     this.routes = workflowIds.map((id) => {
       const matches = available.filter((route) => route.id === id)
@@ -74,7 +75,7 @@ export class VideoSubmissionGrant {
       }
       return this.lookup(projectId, requestId)
     }
-    if (!this.remaining) return { requestId, draftId, error: '本次视频提交额度已用完' }
+    if (this.remaining === 0) return { requestId, draftId, error: '本次视频提交额度已用完' }
     const draft = await this.context.draft(projectId, draftId, expectedRevision)
     authorize([])
     // 未指定时按分辨率规则重新解析，避免草稿上次手选的来源覆盖本次自动路由。
@@ -104,7 +105,8 @@ export class VideoSubmissionGrant {
           : { kind: 'comfyui', sourceId: route.accountId, workflowId: route.id } }, audit, check)
     } finally {
       // 即使事件通知失败，已持久化的请求仍计入额度。
-      if (this.find(requestId)?.videoAudit?.grantId === this.grantId) this.remaining--
+      // -1 是可序列化的不限额标识，不能递减成 -2；有上限时仍按落库结果扣减。
+      if (this.remaining > 0 && this.find(requestId)?.videoAudit?.grantId === this.grantId) this.remaining--
     }
     return this.lookup(projectId, requestId)
   }

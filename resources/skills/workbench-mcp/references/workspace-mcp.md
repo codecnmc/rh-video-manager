@@ -39,9 +39,9 @@
 
 ## 视频生成预授权与队列
 
-用户明确要求生成视频时，先查询 video_generation_options 核对授权工作流和剩余条数。工具缺失时请用户在工作台 MCP 设置开启本次视频提交，勾选工作流并指定条数。授权仅对本次连接生效，允许自动上传参考素材和付费执行。关闭或过期后待提交任务暂停，已提交的任务继续按平台状态核对。
+用户明确要求生成视频时，先查询 video_generation_options 核对授权工作流和剩余条数。limit 与 remaining 为 -1 表示不限累计提交数量，不是额度已耗尽。工具缺失时请用户在工作台 MCP 设置开启本次视频提交，勾选工作流并设置提交上限（默认 -1，表示不限累计数量）。授权仅对本次连接生效，允许自动上传参考素材和付费执行。关闭或过期后待提交任务暂停，已提交的任务继续按平台状态核对。
 
-先保存并绑定所有草稿，再用 video_drafts_list 回读同一项目的最新 revision。调用 video_generation_submit 传 projectId、expectedRevision 和 items，每项包含独立 UUID requestId、draftId 和 provider。用户指定 RH 或 RunningHub 用 rh，指定 ComfyUI 用 comfyui，未指定用 auto 按工作台路由。点名工作流时使用 options 中匹配的 workflowConfigId。每批 1–100 个不同草稿，按顺序入队，每条入队占一条额度，失败或取消仍计数。
+先保存并绑定所有草稿，再用 video_drafts_list 回读同一项目的最新 revision。调用 video_generation_submit 传 projectId、expectedRevision 和 items，每项包含独立 UUID requestId、draftId 和 provider。用户指定 RH 或 RunningHub 用 rh，指定 ComfyUI 用 comfyui，未指定用 auto 按工作台路由。点名工作流时使用 options 中匹配的 workflowConfigId。每批 1–100 个不同草稿，按顺序入队，正数上限时每条入队占一条额度，失败或取消仍计数；-1 不限制本次连接的累计提交数量，且 remaining 始终为 -1。
 
 逐项核对返回结果。调用 video_generation_status 传 projectId 和 requestIds 回查，waiting 表示本地排队，accepted 表示平台受理。中断时先查原请求，重试复用同一请求 ID 和输入。受理不明时停止该项，禁止换 ID、账号或来源重复提交。
 

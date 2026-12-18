@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import { videoDraftSchema } from './video'
 
+export const videoSubmissionLimitSchema = z.union([z.literal(-1), z.number().int().min(1).max(1000)])
+
 export const mcpDraftScopeSchema = z.object({ projectId: z.string().uuid() })
 export const mcpVideoBatchSchema = mcpDraftScopeSchema.extend({
   expectedRevision: z.number().int().nonnegative(),
@@ -12,7 +14,7 @@ export const mcpVideoBatchSchema = mcpDraftScopeSchema.extend({
 })
 export type McpVideoBatch = z.infer<typeof mcpVideoBatchSchema>
 export const videoAuditSchema = z.object({
-  grantId: z.string().uuid(), limit: z.number().int().positive(), revision: z.number().int().nonnegative(),
+  grantId: z.string().uuid(), limit: z.union([z.literal(-1), z.number().int().positive()]), revision: z.number().int().nonnegative(),
   provider: z.enum(['auto', 'rh', 'comfyui']), requestedWorkflow: z.string().uuid().optional(),
   workflowVersion: z.string().min(1)
 })

@@ -237,7 +237,7 @@ export class AssetMcpServer {
     const grant = this.videoGrant
     if (session.writeEnabled && grant) {
       server.registerTool('video_generation_options', {
-        description: '查询本次预授权的视频工作流和剩余提交条数。每段成功入队占一条，关闭连接或到期后待提交任务暂停。',
+        description: '查询本次预授权的视频工作流和剩余提交条数。limit 与 remaining 为 -1 表示不限累计提交数量；正数额度每段成功入队占一条。关闭连接或到期后待提交任务暂停。',
         inputSchema: {}
       }, async () => safe(async () => grant.options())())
       server.registerTool('video_generation_submit', {
