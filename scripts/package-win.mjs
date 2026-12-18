@@ -9,6 +9,8 @@ import { spawn } from 'node:child_process'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const mode = process.argv[2]
+const incrementalOnly = process.argv.includes('--incremental-only')
+if (incrementalOnly && mode !== 'release') throw new Error('Incremental-only requires release mode')
 if (!['empty', 'current', 'release'].includes(mode)) throw new Error('Usage: node scripts/package-win.mjs empty|current|release')
 const metadataSource = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
 if (mode === 'release' && !/^\d+\.\d+\.\d+$/.test(metadataSource.version)) throw new Error('Release requires a stable X.Y.Z version')
@@ -62,6 +64,10 @@ if (mode === 'release') {
   await writeFile(join(root, 'release', 'release-notes.md'), entry.trim() + '\n', 'utf8')
   await writeFile(join(unpacked, '使用说明.txt'), '\r\n\r\n' + entry.trim() + '\r\n', { flag: 'a' })
   await packageUpdate()
+}
+if (incrementalOnly) {
+  console.log('Incremental-only release complete; full ZIP skipped')
+  process.exit(0)
 }
 const archive = join(root, 'release', `${name}.zip`)
 await new Promise((resolveResult, reject) => {
@@ -126,6 +132,12 @@ async function packageUpdate() {
     for (const alias of compatible.values()) {
       if (alias !== fingerprint) await copyFile(core, join(root, 'release', 'core-' + metadataSource.version + '-' + alias + '.zip'))
     }
+  }
+  for (const filename of await readdir(join(root, 'release'))) {
+    if (!filename.startsWith('core-' + metadataSource.version + '-') || !filename.endsWith('.zip')) continue
+    const hash = createHash('sha256')
+    for await (const bytes of createReadStream(join(root, 'release', filename))) hash.update(bytes)
+    await writeFile(join(root, 'release', filename + '.sha256'), `${hash.digest('hex')}  ${filename}\n`, 'utf8')
   }
 }
 

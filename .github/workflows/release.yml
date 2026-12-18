@@ -10,6 +10,14 @@ on:
         description: 'Existing version tag, for example v0.1.1'
         required: true
         type: string
+      full_release:
+        description: 'Also build and publish the full Windows ZIP'
+        required: false
+        default: false
+        type: boolean
+
+env:
+  FULL_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.full_release }}
 
 permissions:
   contents: read
@@ -24,6 +32,7 @@ jobs:
     timeout-minutes: 45
     outputs:
       tag: ${{ steps.version.outputs.tag }}
+      full_release: ${{ steps.version.outputs.full_release }}
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
@@ -54,6 +63,7 @@ jobs:
           $forbidden = @(git ls-files | Select-String '^(extensions/|scripts/local-tts/|scripts/plugins/|docs/|outputs?/|\.cache/)|\.(sqlite|avwm)$')
           if ($forbidden.Count) { throw 'Release source contains private data or excluded plugins' }
           "tag=$env:RELEASE_TAG" >> $env:GITHUB_OUTPUT
+          "full_release=$env:FULL_RELEASE" >> $env:GITHUB_OUTPUT
 
       - uses: pnpm/action-setup@v4
         with:
@@ -70,8 +80,12 @@ jobs:
       - name: Ensure Electron runtime is installed
         run: pnpm exec install-electron
 
-      - name: Build Windows x64 ZIP and SHA-256
-        run: pnpm package:win:release
+      - name: Build Windows x64 update and SHA-256
+        shell: pwsh
+        run: |
+          if ($env:FULL_RELEASE -eq 'true') { pnpm package:win:release }
+          else { pnpm package:win:release --incremental-only }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Prepare detailed release notes
         shell: pwsh
@@ -85,8 +99,13 @@ jobs:
           if (!$patch.Count -or $patch.Count -gt 2) { throw 'Unexpected incremental ZIP count' }
           if ($version -eq '0.1.20' -and $patch.Count -ne 2) { throw 'Missing compatible 0.1.19 update' }
           if (@($patch | Get-FileHash -Algorithm SHA256 | Select-Object -ExpandProperty Hash -Unique).Count -ne 1) { throw 'Incremental ZIP contents differ' }
-          $full = Get-Item "release/rh-video-manager-$version-win-x64.zip"
-          $sizes = '本次构建实测：完整包 {0:F2} MiB，程序增量包 {1:F2} MiB。后续版本以更新弹窗显示为准。' -f ($full.Length / 1MB), ($patch[0].Length / 1MB)
+          if ($env:FULL_RELEASE -eq 'true') {
+            $full = Get-Item "release/rh-video-manager-$version-win-x64.zip"
+            $sizes = '本次构建实测：完整包 {0:F2} MiB，程序增量包 {1:F2} MiB。后续版本以更新弹窗显示为准。' -f ($full.Length / 1MB), ($patch[0].Length / 1MB)
+          } else {
+            if (Test-Path "release/rh-video-manager-$version-win-x64.zip") { throw 'Unexpected full ZIP in incremental-only release' }
+            $sizes = '本次仅发布程序增量包，实测 {0:F2} MiB。请通过兼容版本的应用内更新安装。' -f ($patch[0].Length / 1MB)
+          }
           $contents = [IO.Compression.ZipFile]::OpenRead($patch[0].FullName)
           if ($version -eq '0.1.18') {
             $legacy = Get-Item "release/update-$version-*.zip"
@@ -100,6 +119,7 @@ jobs:
             }
           } finally { $contents.Dispose() }
           $notice = 'Windows x64 ZIP，无需安装。完整解压后运行，不要只复制 EXE。未签名，使用前请核对 SHA-256。内置 FFmpeg 及静态依赖的许可说明见 resources/notices/media-engine.md；分发者须落实完整对应源码等许可证义务。'
+          if ($env:FULL_RELEASE -ne 'true') { $notice = '仅增量更新，不含完整运行环境。请通过应用内更新安装，不要手动覆盖程序目录。' }
           ($entry.Groups[1].Value.Trim() + "`n`n" + $sizes + "`n`n" + $notice) | Set-Content release/release-notes.md -Encoding utf8
 
       - name: Upload build artifacts
@@ -110,6 +130,7 @@ jobs:
             release/rh-video-manager-*-win-x64.zip
             release/rh-video-manager-*-win-x64.zip.sha256
             release/core-*.zip
+            release/core-*.zip.sha256
             release/update-*.zip
             release/release-notes.md
           if-no-files-found: error
@@ -133,14 +154,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.build.outputs.tag }}
+          FULL_RELEASE: ${{ needs.build.outputs.full_release }}
         run: |
           set -euo pipefail
           # 对应版本的发行包与校验文件均验证成功后才允许公开发布。
           VERSION="${RELEASE_TAG#v}"
           ZIP="rh-video-manager-${VERSION}-win-x64.zip"
-          test -s "artifacts/$ZIP"
-          test -s "artifacts/$ZIP.sha256"
-          (cd artifacts && sha256sum --check "$ZIP.sha256")
+          if [[ "$FULL_RELEASE" == "true" ]]; then
+            test -s "artifacts/$ZIP"
+            test -s "artifacts/$ZIP.sha256"
+            (cd artifacts && sha256sum --check "$ZIP.sha256")
+          else
+            test ! -e "artifacts/$ZIP"
+          fi
+          checksums=(artifacts/core-*.zip.sha256)
+          test -s "${checksums[0]}"
+          for checksum in "${checksums[@]}"; do
+            (cd artifacts && sha256sum --check "${checksum#artifacts/}")
+          done
           if gh release view "$RELEASE_TAG" --json isDraft > release-state.json 2> release-error.txt; then
             # 本次仅替换原 0.1.20，其他已发布版本继续禁止覆盖。
             if [[ $(jq -r .isDraft release-state.json) == false ]]; then
@@ -159,5 +190,8 @@ jobs:
             test -s "${legacy[0]}"
             gh release upload "$RELEASE_TAG" "${legacy[0]}" --clobber
           fi
-          gh release upload "$RELEASE_TAG" "artifacts/$ZIP" "artifacts/$ZIP.sha256" "${updates[@]}" --clobber
+          gh release upload "$RELEASE_TAG" "${updates[@]}" "${checksums[@]}" --clobber
+          if [[ "$FULL_RELEASE" == "true" ]]; then
+            gh release upload "$RELEASE_TAG" "artifacts/$ZIP" "artifacts/$ZIP.sha256" --clobber
+          fi
           gh release edit "$RELEASE_TAG" --draft=false --latest --notes-file artifacts/release-notes.md
