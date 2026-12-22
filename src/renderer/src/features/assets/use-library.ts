@@ -31,7 +31,21 @@ export function useLibrary(filter: AssetFilter = {}) {
     savePrompt: async (input: SavePromptAsset) => { const asset = unwrap(await desktop().savePromptAsset(input)); await refresh(); return asset },
     update: async (input: UpdateAsset) => { const asset = unwrap(await desktop().updateAsset(input)); await refresh(); return asset },
     archive: async (id: string, archived: boolean) => { unwrap(await desktop().archiveAsset(id, archived)); await refresh() },
-    remove: async (id: string) => { unwrap(await desktop().deleteAsset(id)); await refresh() },
+    remove: async (ids: string[]) => {
+      const removed = new Set<string>()
+      let firstError = ''
+      // 逐项复用主进程引用校验，单项失败时继续处理，整批只刷新一次。
+      for (const id of ids) {
+        try {
+          unwrap(await desktop().deleteAsset(id))
+          removed.add(id)
+        } catch (failure) {
+          firstError ||= failure instanceof Error ? failure.message : '删除失败'
+        }
+      }
+      await refresh()
+      return { removed, firstError }
+    },
     saveCategory: async (input: SaveCategory) => { unwrap(await desktop().saveAssetCategory(input)); await refresh() },
     deleteCategory: async (id: string) => { unwrap(await desktop().deleteAssetCategory(id)); await refresh() },
     moveCategory: async (id: string, parentId: string | null) => { unwrap(await desktop().moveAssetCategory(id, parentId)); await refresh() },

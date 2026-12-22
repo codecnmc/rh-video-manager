@@ -129,9 +129,19 @@ export function LibraryPanel({ projectId, projects, onNotice, onDirty }: {
   async function deleteFolder(folder: AssetCategory) {
     if (await confirmAction(`删除空文件夹「${folder.name}」？`)) void act(async () => { await library.deleteCategory(folder.id); if (category === folder.id) navigate(folder.parentId ?? 'none') })
   }
-  async function deleteSingle() {
-    if (!single || busy || !(await confirmAction(`删除「${single.name}」？引用中的素材不能删除，原始文件不受影响，受管文件和历史记录保留。`))) return
-    void act(async () => { await library.remove(single.id); setSelected([]); onNotice('素材已删除，受管文件和历史记录保留') })
+  function deleteSelection() {
+    if (!selection.length || busy) return
+    const target = single ? '「' + single.name + '」' : '选中的 ' + selection.length + ' 个素材'
+    void act(async () => {
+      if (!(await confirmAction('删除' + target + '？引用中的素材会跳过，原始文件不受影响，受管文件和历史记录保留。'))) return
+      const { removed, firstError } = await library.remove(visibleSelection)
+      setSelected((ids) => ids.filter((id) => !removed.has(id)))
+      setCut((items) => items.filter((item) => !removed.has(item.id)))
+      const failed = selection.length - removed.size
+      const summary = '已删除 ' + removed.size + ' 个素材'
+      if (failed) setError(summary + '，' + failed + ' 个未删除。' + firstError)
+      else onNotice(summary)
+    })
   }
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
     const target = event.target as HTMLElement
@@ -142,7 +152,10 @@ export function LibraryPanel({ projectId, projects, onNotice, onDirty }: {
     if (modifier && event.key.toLowerCase() === 'v' && cut.length) { event.preventDefault(); pasteCut() }
     if (event.key === 'Escape') { setSelected([]); setCut([]) }
     if (event.key === 'F2' && single) { event.preventDefault(); setEditor(single) }
-    if (event.key === 'Delete' && single) { event.preventDefault(); void deleteSingle() }
+    if (event.key === 'Delete' && selection.length && !event.repeat && !event.nativeEvent.isComposing) {
+      event.preventDefault()
+      deleteSelection()
+    }
     if (event.altKey && event.key === 'ArrowLeft' && history.index > 0) { event.preventDefault(); travel(-1) }
     if (event.altKey && event.key === 'ArrowRight' && history.index < history.folders.length - 1) { event.preventDefault(); travel(1) }
   }
@@ -170,7 +183,7 @@ export function LibraryPanel({ projectId, projects, onNotice, onDirty }: {
       <Button variant="ghost" size="icon" title="编辑所选素材" aria-label="编辑所选素材" disabled={busy || !single} onClick={() => { if (single) setEditor(single) }}><FontAwesomeIcon icon={faPen} /></Button>
       <Button variant="ghost" size="icon" title="复制所选素材提示词" aria-label="复制所选素材提示词" disabled={busy || !single?.prompt} onClick={() => { if (single) void act(async () => { await library.copyPrompt(single.id); onNotice('提示词已复制') }) }}><FontAwesomeIcon icon={faCopy} /></Button>
       <Button variant="ghost" size="icon" title={archived ? '恢复所选素材' : '归档所选素材'} aria-label={archived ? '恢复所选素材' : '归档所选素材'} disabled={busy || !single} onClick={() => { if (single) void act(async () => { await library.archive(single.id, !archived); setSelected([]) }) }}><FontAwesomeIcon icon={archived ? faRotateLeft : faBoxArchive} /></Button>
-      <Button variant="ghost" size="icon" title="删除所选素材" aria-label="删除所选素材" disabled={busy || !single} onClick={() => void deleteSingle()}><FontAwesomeIcon icon={faTrash} /></Button>
+      <Button variant="ghost" size="icon" title="删除所选素材 (Del)" aria-label="删除所选素材" disabled={busy || !selection.length} onClick={deleteSelection}><FontAwesomeIcon icon={faTrash} /></Button>
     </div>
     <div className="asset-explorer-addressbar"><div className="button-row">
       <Button variant="ghost" size="icon" title="后退" aria-label="后退" disabled={!history.index || busy} onClick={() => travel(-1)}><FontAwesomeIcon icon={faArrowLeft} /></Button>
@@ -223,7 +236,7 @@ export function LibraryPanel({ projectId, projects, onNotice, onDirty }: {
         <ContextMenuItem disabled={busy || context.items.length !== 1 || !context.items[0]?.prompt} onSelect={() => { const item = context.items[0]; if (item) void act(async () => { await library.copyPrompt(item.id); onNotice('提示词已复制') }) }}><FontAwesomeIcon icon={faCopy} />复制提示词</ContextMenuItem>
         <ContextMenuSeparator />
         <ContextMenuItem disabled={busy || context.items.length !== 1} onSelect={() => { const item = context.items[0]; if (item) void act(async () => { await library.archive(item.id, !item.archived); setSelected([]) }) }}><FontAwesomeIcon icon={faBoxArchive} />{archived ? '恢复' : '归档'}</ContextMenuItem>
-        <ContextMenuItem className="destructive" disabled={busy || context.items.length !== 1} onSelect={() => void deleteSingle()}><FontAwesomeIcon icon={faTrash} />删除</ContextMenuItem>
+        <ContextMenuItem className="destructive" disabled={busy || !selection.length} onSelect={deleteSelection}><FontAwesomeIcon icon={faTrash} />删除 (Del)</ContextMenuItem>
       </> : context.kind === 'folder' ? <>
         <ContextMenuItem disabled={busy} onSelect={() => navigate(context.folder?.id ?? 'none')}><FontAwesomeIcon icon={faFolderOpen} />打开文件夹</ContextMenuItem>
         <ContextMenuItem disabled={busy} onSelect={() => newFolder(context.folder?.id ?? null)}><FontAwesomeIcon icon={faFolderPlus} />新建子文件夹</ContextMenuItem>
