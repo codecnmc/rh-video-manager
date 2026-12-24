@@ -227,9 +227,11 @@ export async function initializeWorkbench(): Promise<boolean> {
   const assembly = new AssemblyService(new SqliteAssemblyRepository(database.connection), { get: (id) => library.get(id) }, randomUUID)
   const library: LibraryService = new LibraryService(new SqliteAssetRepository(database.connection),
     new ManagedReferenceFiles(join(mediaDirectory, 'assets')), randomUUID, (id) => {
-      if (workflowRuns?.referencesAsset(id)) throw new Error('素材仍被工作流历史引用，不能删除或替换')
-      if (assembly.references(id)) throw new Error('素材仍被排片工程或历史修订引用，不能删除')
-      if (imageGeneration?.references(id)) throw new Error('素材仍被生图任务引用，不能删除或替换')
+      const usages: string[] = []
+      if (workflowRuns?.referencesAsset(id)) usages.push('工作流历史')
+      if (assembly.references(id)) usages.push('排片工程或历史修订')
+      if (imageGeneration?.references(id)) usages.push('生图任务')
+      return usages
     })
   imageGeneration = new ImageGenerationService(new SqliteImageGenerationRepository(database.connection), {
     get: (id) => library.get(id),

@@ -51,7 +51,14 @@ export function registerLibrary(handle: DesktopHandle, library: LibraryService, 
     return library.savePrompt(parsed)
   })
   handle('assets:update', async (input) => library.update(updateAssetSchema.parse(input)))
-  handle('assets:delete', async (input) => library.remove(entityIdSchema.parse(input).id))
+  handle('assets:deletion-references', async (input) => {
+    const ids = z.array(z.string().uuid()).parse(input)
+    return ids.map(id => ({ id, references: library.deletionReferences(id) }))
+  })
+  handle('assets:delete', async (input) => {
+    const { id, confirmed } = entityIdSchema.extend({ confirmed: z.array(z.string()).optional() }).parse(input)
+    library.remove(id, confirmed)
+  })
   handle('assets:archive', async (input) => {
     const parsed = entityIdSchema.extend({ archived: z.boolean() }).parse(input)
     library.archive(parsed.id, parsed.archived)

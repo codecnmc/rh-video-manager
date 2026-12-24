@@ -31,7 +31,7 @@ export class LibraryService {
   private queue: Promise<unknown> = Promise.resolve()
   private pendingImports = 0
   constructor(private readonly repository: AssetRepository, private readonly files: AssetFiles, private readonly id: () => string,
-    private readonly ensureUnreferenced: (id: string) => void = () => undefined) {}
+    private readonly externalReferences: (id: string) => string[] | void = () => []) {}
   private serial<T>(action: () => Promise<T>): Promise<T> {
     this.pendingImports += 1
     const result = this.queue.then(action).finally(() => { this.pendingImports -= 1 })
@@ -370,7 +370,27 @@ export class LibraryService {
     record.asset = { ...record.asset, archived, updatedAt: new Date(Math.max(Date.now(), Date.parse(record.asset.updatedAt) + 1)).toISOString() }
     this.repository.save([record])
   }
-  remove(id: string): void { this.ensureUnreferenced(id); this.repository.remove(id) }
+  private ensureUnreferenced(id: string): void {
+    const references = this.externalReferences(id)
+    if (references?.length) throw new Error('素材仍被' + references.join('、') + '引用，不能直接删除或替换')
+  }
+
+  deletionReferences(id: string): string[] {
+    return [...this.repository.deletionReferences(id), ...(this.externalReferences(id) ?? [])]
+  }
+
+  remove(id: string, confirmed?: string[]): void {
+    if (!confirmed?.length) {
+      this.ensureUnreferenced(id)
+      return this.repository.remove(id)
+    }
+    // 用户确认期间 MCP 可能新增或改变引用，禁止连带删除未展示的关联。
+    const current = this.deletionReferences(id)
+    if (current.length !== confirmed.length || current.some((item, index) => item !== confirmed[index])) {
+      throw new Error('素材关联已变化，请重新确认删除')
+    }
+    this.repository.remove(id, true)
+  }
   media(id: string) {
     const record = this.repository.get(id)
     if (!record.storedName || record.asset.kind === 'prompt') throw new Error('该素材没有媒体文件')

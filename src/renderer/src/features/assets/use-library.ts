@@ -31,13 +31,17 @@ export function useLibrary(filter: AssetFilter = {}) {
     savePrompt: async (input: SavePromptAsset) => { const asset = unwrap(await desktop().savePromptAsset(input)); await refresh(); return asset },
     update: async (input: UpdateAsset) => { const asset = unwrap(await desktop().updateAsset(input)); await refresh(); return asset },
     archive: async (id: string, archived: boolean) => { unwrap(await desktop().archiveAsset(id, archived)); await refresh() },
-    remove: async (ids: string[]) => {
+    deletionReferences: async (ids: string[]) => {
+      const items = unwrap(await desktop().assetDeletionReferences(ids))
+      return new Map(items.filter(item => item.references.length).map(item => [item.id, item.references]))
+    },
+    remove: async (ids: string[], confirmed?: Map<string, string[]>) => {
       const removed = new Set<string>()
       let firstError = ''
       // 逐项复用主进程引用校验，单项失败时继续处理，整批只刷新一次。
       for (const id of ids) {
         try {
-          unwrap(await desktop().deleteAsset(id))
+          unwrap(await desktop().deleteAsset(id, confirmed?.get(id)))
           removed.add(id)
         } catch (failure) {
           firstError ||= failure instanceof Error ? failure.message : '删除失败'

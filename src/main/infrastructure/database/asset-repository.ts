@@ -78,20 +78,36 @@ export class SqliteAssetRepository implements AssetRepository {
       this.database.exec('COMMIT')
     } catch (error) { this.database.exec('ROLLBACK'); throw error }
   }
-  remove(id: string): void {
+  deletionReferences(id: string): string[] {
     this.get(id)
-    if (this.database.prepare('SELECT 1 FROM generation_job_assets WHERE asset_id = ? LIMIT 1').get(id)) {
-      throw new Error('素材仍被视频任务快照引用，请保留历史参考素材')
-    }
-    if (this.database.prepare(`SELECT 1 FROM dialogue_takes t WHERE t.asset_id = ?
-      AND NOT EXISTS (SELECT 1 FROM workspace_trash w WHERE w.id = t.draft_id OR w.id = t.project_id) LIMIT 1`).get(id)) {
-      throw new Error('素材仍被台词候选记录引用，请保留历史音频')
-    }
-    if (this.database.prepare(`SELECT 1 FROM draft_references r WHERE r.asset_id = ? AND r.removed_at IS NULL
-      AND NOT EXISTS (SELECT 1 FROM workspace_trash t WHERE t.id = r.draft_id) LIMIT 1`).get(id)) {
-      throw new Error('素材仍被视频草稿引用，请先在生成设置中解除引用，或先删除对应草稿')
-    }
-    this.database.prepare('UPDATE assets SET deleted_at = ? WHERE id = ?').run(new Date().toISOString(), id)
+    // 同一草稿的多次生成只展示一行历史关联，保留已删除草稿的名称供核对。
+    const rows = this.database.prepare(`WITH links(draft_id, source) AS (
+      SELECT draft_id, '草稿引用' FROM draft_references WHERE asset_id = ? AND removed_at IS NULL
+      UNION SELECT draft_id, '台词候选' FROM dialogue_takes WHERE asset_id = ?
+      UNION SELECT json_extract(j.snapshot, '$.preview.draftId'), '视频任务快照'
+        FROM generation_job_assets a JOIN generation_jobs j ON j.id = a.job_id WHERE a.asset_id = ?
+    )
+    SELECT l.draft_id, l.source, p.name, json_extract(d.data, '$.title') AS title,
+      EXISTS(SELECT 1 FROM workspace_trash t WHERE t.id IN (d.id, d.project_id)) AS deleted
+    FROM links l LEFT JOIN video_drafts d ON d.id = l.draft_id LEFT JOIN projects p ON p.id = d.project_id
+    ORDER BY p.name, title, l.draft_id, l.source`).all(id, id, id)
+    return rows.filter(row => !row.deleted || row.source === '视频任务快照').map(row => `${row.name ?? '历史项目'} / ${row.title ?? '历史草稿'}${row.deleted ? '（已删除）' : ''} · ${row.source}（${row.draft_id ?? '未知'}）`)
+  }
+
+  remove(id: string, force = false): void {
+    this.get(id)
+    if (!force && this.deletionReferences(id).length) throw new Error('素材仍被视频草稿引用，或关联台词及视频任务快照')
+    const now = new Date().toISOString()
+    this.database.exec('BEGIN IMMEDIATE')
+    try {
+      // 解除活跃绑定与软删除必须同时成功，历史快照和回收站内的草稿保留原引用。
+      if (force) this.database.prepare(`UPDATE draft_references SET removed_at = ?
+        WHERE asset_id = ? AND removed_at IS NULL AND draft_id IN (
+          SELECT d.id FROM video_drafts d WHERE NOT EXISTS (
+            SELECT 1 FROM workspace_trash t WHERE t.id IN (d.id, d.project_id)))`).run(now, id)
+      this.database.prepare('UPDATE assets SET deleted_at = ? WHERE id = ?').run(now, id)
+      this.database.exec('COMMIT')
+    } catch (error) { this.database.exec('ROLLBACK'); throw error }
   }
   categories(projectId?: string | null): AssetCategory[] {
     const where = `NOT EXISTS (SELECT 1 FROM workspace_trash t WHERE t.id = asset_categories.project_id)`

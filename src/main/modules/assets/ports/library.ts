@@ -10,7 +10,8 @@ export interface AssetRepository {
   get(id: string): AssetRecord
   save(records: AssetRecord[], folder?: DraftAssetFolder): void
   replaceFile(record: AssetRecord, expectedUpdatedAt: string): void
-  remove(id: string): void
+  deletionReferences(id: string): string[]
+  remove(id: string, force?: boolean): void
   categories(projectId?: string | null): AssetCategory[]
   draftCategory(draftId: string): AssetCategory | undefined
   saveCategory(category: AssetCategory): void

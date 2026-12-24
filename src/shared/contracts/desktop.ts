@@ -156,7 +156,8 @@ export interface DesktopApi {
   savePromptAsset(input: SavePromptAsset): Promise<Result<Asset>>
   updateAsset(input: UpdateAsset): Promise<Result<Asset>>
   archiveAsset(id: string, archived: boolean): Promise<Result<void>>
-  deleteAsset(id: string): Promise<Result<void>>
+  assetDeletionReferences(ids: string[]): Promise<Result<{ id: string; references: string[] }[]>>
+  deleteAsset(id: string, confirmed?: string[]): Promise<Result<void>>
   revealAsset(id: string): Promise<Result<void>>
   copyAssetPrompt(id: string): Promise<Result<void>>
   copyAssetImage(id: string): Promise<Result<void>>

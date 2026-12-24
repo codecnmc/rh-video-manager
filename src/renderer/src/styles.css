@@ -792,7 +792,7 @@ td small { display: block; color: #b18b4d; font-size: 14px; }
 .ui-dialog-overlay { position: fixed; inset: 0; z-index: 100; background: #23353f48; }
 .ui-confirmation { z-index: 201; }
 .ui-dialog-overlay:has(+ .ui-confirmation) { z-index: 200; }
-.ui-confirmation-message { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 16px; color: var(--muted); }
+.ui-confirmation-message { max-height: 55vh; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 16px; color: var(--muted); }
 .window-close-overlay { z-index: 300; }
 .dialog.window-close-confirmation { z-index: 301; width: min(480px, calc(100vw - 40px)); }
 .window-close-confirmation .dialog-heading { margin-bottom: 12px; }

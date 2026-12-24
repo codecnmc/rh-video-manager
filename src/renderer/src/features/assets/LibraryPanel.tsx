@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input'
 import { SelectField, SelectOption } from '@/components/ui/select-field'
 import { CheckboxField } from '@/components/ui/checkbox-field'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { confirmAction } from '@/components/ui/confirmation'
+import { confirmAction, confirmChoice } from '@/components/ui/confirmation'
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu'
 import { InteractionHint } from '@/components/ui/interaction-hint'
 import { useLibraryDrag } from './use-library-drag'
@@ -133,12 +133,28 @@ export function LibraryPanel({ projectId, projects, onNotice, onDirty }: {
     if (!selection.length || busy) return
     const target = single ? '「' + single.name + '」' : '选中的 ' + selection.length + ' 个素材'
     void act(async () => {
-      if (!(await confirmAction('删除' + target + '？引用中的素材会跳过，原始文件不受影响，受管文件和历史记录保留。'))) return
-      const { removed, firstError } = await library.remove(visibleSelection)
+      const occupied = await library.deletionReferences(visibleSelection)
+      let force = false
+      if (occupied.size) {
+        const details = selection.filter(asset => occupied.has(asset.id))
+          .map(asset => `「${asset.name}」\n${occupied.get(asset.id)?.join('\n')}`).join('\n\n')
+        const message = `${details}\n\n强行删除会解除草稿媒体绑定，提示词中的标签需手动调整。历史记录和文件保留，关联任务或工程可能无法继续使用该素材。`
+        const options = { title: `删除${target}？${occupied.size} 个素材被占用`, confirmLabel: '强行删除' }
+        if (occupied.size === selection.length) {
+          if (!await confirmAction(message, undefined, options)) return
+          force = true
+        } else {
+          const choice = await confirmChoice(message, { ...options, alternateLabel: '仅删除未占用项' })
+          if (choice === 'cancel') return
+          force = choice === 'primary'
+        }
+      } else if (!await confirmAction(`删除${target}？原始文件、受管文件和历史记录保留。`)) return
+      const ids = force ? visibleSelection : visibleSelection.filter(id => !occupied.has(id))
+      const { removed, firstError } = await library.remove(ids, force ? occupied : undefined)
       setSelected((ids) => ids.filter((id) => !removed.has(id)))
       setCut((items) => items.filter((item) => !removed.has(item.id)))
-      const failed = selection.length - removed.size
-      const summary = '已删除 ' + removed.size + ' 个素材'
+      const failed = ids.length - removed.size
+      const summary = '已删除 ' + removed.size + ' 个素材' + (force || !occupied.size ? '' : `，跳过 ${occupied.size} 个占用项`)
       if (failed) setError(summary + '，' + failed + ' 个未删除。' + firstError)
       else onNotice(summary)
     })
