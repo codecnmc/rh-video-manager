@@ -111,23 +111,45 @@ export function registerWorkbench(workspace: WorkspaceService, previews: Preview
   handle('generation:schedule', (input) => generation.schedule(scheduleGenerationSchema.parse(input)))
   handle('workspace:save', (input) => workspace.save(saveWorkspaceSchema.parse(input)))
   handle('workspace:copy-video', (input) => workspace.copyVideoDraft(copyVideoDraftSchema.parse(input)))
-  handle('workspace:delete', async (input) => {
+  handle('workspace:delete', async (input, window) => {
     const parsed = deleteWorkspaceEntitySchema.parse(input)
     if (parsed.kind === 'project' && personalLibrary?.assemblyWindows?.hasProject(parsed.projectId)) throw new Error('此项目仍在独立剪辑窗口中打开，请先关闭该窗口再删除项目')
     if (parsed.kind === 'project' && personalLibrary?.images?.hasPending(parsed.projectId)) throw new Error('仍有未结束或受理不明的图片任务，不能删除所属项目')
-    if (parsed.kind !== 'episode' && generation.hasPending(parsed.projectId, parsed.kind === 'video' ? parsed.id : undefined)) {
+    if (parsed.kind === 'project' && generation.hasPending(parsed.projectId)) {
       throw new Error('仍有未完成或受理不明的视频任务，不能删除所属项目或草稿')
     }
     if (parsed.kind !== 'episode' && production.hasPending(parsed.projectId, parsed.kind === 'video' ? parsed.id : undefined)) {
       throw new Error('仍有未完成的台词任务，请先取消或等待完成再删除')
     }
-    if (parsed.kind !== 'episode' && previews.list().some((task) => task.projectId === parsed.projectId &&
-      (parsed.kind === 'project' || task.draftId === parsed.id) && !['success', 'failed', 'cancelled'].includes(task.remoteStatus))) {
+    if (parsed.kind === 'project' && previews.list().some(task => task.projectId === parsed.projectId &&
+      !['success', 'failed', 'cancelled'].includes(task.remoteStatus))) {
       throw new Error('仍有未结束或状态未知的远端任务，请先确认任务终止再删除')
+    }
+    const monitoring = new Set<string>()
+    if (parsed.kind === 'video') {
+      const pending = generation.pendingForDraftDeletion(parsed.projectId, parsed.id)
+      if (pending.length) {
+        const states = { unknown: '状态未知', queued: '排队中', running: '运行中', success: '成功', failed: '失败', cancelled: '已取消' }
+        const details = pending.map(task => `${task.taskId || task.id} · ${states[task.remoteStatus]}${task.cancelState === 'requested' ? '（已请求取消）' : ''}`)
+        const result = await dialog.showMessageBox(window, {
+          type: 'warning', title: '强行删除草稿', message: `仍有 ${pending.length} 个远端任务待核对，强行删除草稿？`,
+          detail: '仅移除本地草稿。远端任务会继续监听，仍可能产生费用。\n\n' + details.join('\n'),
+          buttons: ['返回', '强行删除'], defaultId: 0, cancelId: 0
+        })
+        if (result.response !== 1) throw new Error('已取消删除草稿')
+        for (const task of generation.pendingForDraftDeletion(parsed.projectId, parsed.id)) {
+          if (!pending.some(item => item.id === task.id && item.remoteStatus === task.remoteStatus)) {
+            throw new Error('关联任务已变化，请重新确认删除')
+          }
+          monitoring.add(task.id)
+        }
+        if (production.hasPending(parsed.projectId, parsed.id)) throw new Error('仍有未完成的台词任务，请先取消或等待完成再删除')
+      }
     }
     const updated = await workspace.remove(parsed)
     if (parsed.kind === 'project' && mcp.status().projectId === parsed.projectId) mcp.stop()
     for (const task of previews.list()) {
+      if (monitoring.has(task.id)) continue
       if (task.projectId === parsed.projectId && (parsed.kind === 'project' || parsed.kind === 'video' && task.draftId === parsed.id)) previews.disconnect(task.id)
     }
     return updated
@@ -288,8 +310,7 @@ export function registerWorkbench(workspace: WorkspaceService, previews: Preview
   })
   handle('preview:list', async () => {
     generation.resume()
-    const jobs = generation.list()
-    return [...jobs, ...previews.list().filter((task) => !jobs.some((job) => job.id === task.id))]
+    return generation.listWithPreviews()
   })
   handle('preview:disconnect', async (input) => {
     const { id } = previewActionSchema.parse(input)

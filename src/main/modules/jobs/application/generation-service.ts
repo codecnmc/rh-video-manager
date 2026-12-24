@@ -75,6 +75,26 @@ export class GenerationService {
     return jobs.map((job) => ({ ...job.preview, continuitySourceJobId: this.continuitySource(job, jobs) }))
   }
 
+  listWithPreviews(): PreviewSnapshot[] {
+    // 同一任务以落库状态为准，取消或失败后内存监听可能仍停留在旧状态。
+    const jobs = this.list()
+    const saved = new Set(jobs.map(job => job.id))
+    return [...jobs, ...this.previews.list().filter(task => !saved.has(task.id))]
+  }
+
+  pendingForDraftDeletion(projectId: string, draftId: string): PreviewSnapshot[] {
+    const pending = this.listWithPreviews().filter(task =>
+      task.projectId === projectId && task.draftId === draftId && !terminal(task))
+    // 排队及提交阶段仍需读取草稿，不能让删除隐式改变待提交的任务。
+    for (const task of pending) {
+      const job = this.findJob(task.id)
+      if (job && ['waiting', 'preparing', 'submitting'].includes(job.phase)) {
+        throw new Error('仍有本地排队或正在提交的视频任务，请先取消排队或等待提交结束')
+      }
+    }
+    return pending
+  }
+
   consumptionLedger(raw: ConsumptionFilter): ConsumptionLedger {
     const filter = consumptionFilterSchema.parse(raw)
     const entries = this.repository.list().filter((job) => job.preview.remoteStatus === 'success' && /^\d{8,30}$/.test(job.preview.taskId))
