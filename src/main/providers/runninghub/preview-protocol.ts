@@ -22,19 +22,28 @@ export function allowedMediaUrl(value: string): boolean {
   } catch { return false }
 }
 
-export function parseSampling(value: unknown, definition: WorkflowPreviewDefinition): { step: number; total: number; media: PreviewMedia | null } | null {
+type Sampling = { step: number; total: number; media: PreviewMedia | null }
+
+export function inspectSampling(value: unknown, definition: WorkflowPreviewDefinition): {
+  sampling: Sampling | null; reason: 'accepted' | 'schema' | 'node-mismatch' | 'invalid-image' | 'missing-image'
+} {
   const parsed = kjSchema.safeParse(value)
-  if (!parsed.success || !definition.samplingNodes.includes(parsed.data.node_id)) return null
+  if (!parsed.success) return { sampling: null, reason: 'schema' }
+  if (!definition.samplingNodes.includes(parsed.data.node_id)) return { sampling: null, reason: 'node-mismatch' }
   const { step, total, image, mime = 'image/jpeg' } = parsed.data
-  if (step > total) return null
-  if (!image) return { step, total, media: null }
-  if (image.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(image)) return null
+  if (step > total) return { sampling: null, reason: 'schema' }
+  if (!image) return { sampling: { step, total, media: null }, reason: 'missing-image' }
+  if (image.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(image)) return { sampling: null, reason: 'invalid-image' }
   const bytes = Buffer.from(image, 'base64')
   const valid = mime === 'image/jpeg' ? bytes[0] === 0xff && bytes[1] === 0xd8
     : mime === 'image/webp' ? bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP'
       : bytes.toString('ascii', 4, 8) === 'ftyp'
-  if (!valid) return null
-  return { step, total, media: { source: `data:${mime};base64,${image}`, mime, receivedAt: new Date().toISOString() } }
+  if (!valid) return { sampling: null, reason: 'invalid-image' }
+  return { sampling: { step, total, media: { source: `data:${mime};base64,${image}`, mime, receivedAt: new Date().toISOString() } }, reason: 'accepted' }
+}
+
+export function parseSampling(value: unknown, definition: WorkflowPreviewDefinition): Sampling | null {
+  return inspectSampling(value, definition).sampling
 }
 
 const outputSchema = z.object({

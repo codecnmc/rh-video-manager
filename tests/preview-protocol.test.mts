@@ -18,7 +18,7 @@ const parseOutput = (node: string, value: unknown) => parseWorkflowOutput(node, 
 
 test('线上 API prompt 字符串决定预览节点，不依赖本地参考编号', () => {
   const online = inspectWorkflowPreview(onlineResponse('901', '902', '903'))
-  assert.deepEqual(online.capabilities, { status: 'ready', sampling: true, draft: true, final: true, unclassifiedOutputs: 0 })
+  assert.deepEqual(online.capabilities, { status: 'ready', sampling: true, draft: true, final: true, combat: false, unclassifiedOutputs: 0 })
   assert.ok(parseWorkflowSampling({ node_id: '901', step: 0, total: 12 }, online))
   assert.equal(parseWorkflowSampling({ node_id: '301', step: 0, total: 12 }, online), null)
   const output = { videos: [{ url: 'https://rh-images.xiaoyaoyou.com/result.mp4' }] }
@@ -38,7 +38,7 @@ test('不存在预览节点与线上读取失败是不同状态，普通输出�
     '14': { class_type: 'VHS_VideoCombine', inputs: { filename_prefix: '_Minimax_H3_Upscale_', format: 'image/gif' } },
     '15': { class_type: 'VHS_VideoCombine', inputs: { filename_prefix: '_Minimax_H3_%date:unknown%', format: 'video/h264-mp4' } }
   }) } })
-  assert.deepEqual(online.capabilities, { status: 'ready', sampling: false, draft: false, final: false, unclassifiedOutputs: 3 })
+  assert.deepEqual(online.capabilities, { status: 'ready', sampling: false, draft: false, final: false, combat: false, unclassifiedOutputs: 3 })
   assert.throws(() => inspectWorkflowPreview({ code: 1, data: { prompt: '{}' } }))
   assert.throws(() => inspectWorkflowPreview({ code: 0, data: { prompt: 'broken json' } }))
   assert.throws(() => inspectWorkflowPreview({ code: 0, data: { prompt: '{}'.repeat(1024 * 1024 + 1) } }))

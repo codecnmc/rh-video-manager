@@ -1,9 +1,10 @@
 import { z } from 'zod'
+import { createHash } from 'node:crypto'
 import type { TaskDiagnostic } from '../../../shared/contracts/task-diagnostics'
 import type { PreviewEvent, PreviewKind, PreviewMedia, PreviewSnapshot } from '../../../shared/contracts/preview'
 import type { PreviewSession, PreviewSessionOptions } from '../../modules/jobs'
 import { mergeTaskConsumption } from '../../modules/jobs'
-import { allowedMediaUrl, allowedSocketUrl, parseOutput, parseSampling } from './preview-protocol'
+import { allowedMediaUrl, allowedSocketUrl, parseOutput, inspectSampling } from './preview-protocol'
 import { classifyWorkflowVideo, inspectWorkflowPreview, restoreWorkflowPreviewDefinition, type WorkflowPreviewDefinition } from './workflow-preview'
 import { parseTaskConsumption } from './task-consumption'
 
@@ -16,13 +17,24 @@ const socketSchema = z.object({ netWssUrl: z.string().nullable().optional() })
 const outputResultsSchema = z.array(z.object({ nodeId: z.string().max(100), fileUrl: z.string().max(10000),
   fileType: z.string().max(100), taskCostTime: z.string().max(30).optional() })).max(5000)
 const terminal = new Set(['success', 'failed', 'cancelled'])
+const socketEventTypes = new Set(['progress', 'progress_state', 'kj_preview_override', 'executed', 'execution_success',
+  'execution_start', 'execution_cached', 'execution_error', 'execution_interrupted', 'executing', 'status'])
 
 export class RunningHubPreviewSession implements PreviewSession {
   private state: PreviewSnapshot
   private socket: WebSocket | null = null
   private timer: ReturnType<typeof setTimeout> | null = null
   private handshakeTimer: ReturnType<typeof setTimeout> | null = null
-  private connectedAt = 0
+  private watchdogTimer: ReturnType<typeof setInterval> | null = null
+  private watchBaseline = Date.now()
+  private nextDecisionAt = this.watchBaseline + 180000
+  private lastMediaAt = 0
+  private lastMessageAt = 0
+  private lastQueryAt = 0
+  private lastMonitorLogAt = 0
+  private socketAttempt = 0
+  private socketRetryAt = 0
+  private decisionController: AbortController | null = null
   private stopped = false
   private cancelPending?: Promise<void>
   private failures = 0
@@ -35,6 +47,7 @@ export class RunningHubPreviewSession implements PreviewSession {
   private readonly emit: (event: PreviewEvent) => void
   private readonly workflowDefinition: string | undefined
   private readonly diagnose: PreviewSessionOptions['diagnose']
+  private readonly confirmStall: PreviewSessionOptions['confirmStall']
 
   constructor(options: PreviewSessionOptions) {
     this.state = options.initial
@@ -42,6 +55,7 @@ export class RunningHubPreviewSession implements PreviewSession {
     this.emit = options.emit
     this.workflowDefinition = options.workflowDefinition
     this.diagnose = options.diagnose
+    this.confirmStall = options.confirmStall
   }
 
   snapshot(): PreviewSnapshot { return structuredClone(this.state) }
@@ -54,18 +68,115 @@ export class RunningHubPreviewSession implements PreviewSession {
   private update(patch: Partial<PreviewSnapshot>): void {
     if (this.stopped) return
     this.state = { ...this.state, ...patch }
+    if (terminal.has(this.state.remoteStatus) || this.state.cancelState === 'requested') {
+      this.clearWatchdog()
+      this.state.previewMonitoring = null
+    } else if (this.state.previewMonitoring?.staleSince && !this.state.final && this.state.cancelState === 'none') {
+      // 普通进度或重连成功不能把旧画面重新标成实时采样。
+      this.state.stage = '预览长时间未更新，轮询查询中'
+      this.state.notice = this.staleNotice()
+    }
     const { sampling: _sampling, draft: _draft, final: _final, ...state } = this.state
     this.emit({ type: 'state', state })
   }
 
   private media(kind: PreviewKind, media: PreviewMedia): void {
     if (this.stopped) return
+    if (this.state[kind]?.source === media.source && (kind !== 'final' || this.state.draft?.source !== media.source)) return
+    const recovering = Boolean(this.state.previewMonitoring?.staleSince)
+    this.lastMediaAt = Date.now()
+    this.nextDecisionAt = this.lastMediaAt + 180000
+    this.decisionController?.abort()
     this.state[kind] = media
     if (kind === 'final' && this.state.draft?.source === media.source) this.state.draft = null
     this.emit({ type: 'media', id: this.state.id, kind, media })
+    if (!terminal.has(this.state.remoteStatus) && this.state.cancelState !== 'requested') {
+      if (recovering) this.log({ event: 'monitor', reason: 'recovered', role: kind, ...this.monitoring() })
+      this.update({ previewMonitoring: { ...this.monitoring(), mode: this.socket?.readyState === WebSocket.OPEN ? 'websocket' : 'polling' }, notice: '',
+        stage: kind === 'final' ? '已取得成片，继续核对远端状态' : kind === 'draft' ? '低清视频已就绪，等待最终成片'
+          : this.state.draft ? '低清已就绪，继续处理最终成片' : '采样中' })
+    }
   }
 
-  start(): void { void this.initialize() }
+  start(): void {
+    if (this.stopped || this.watchdogTimer) return
+    // 恢复历史任务给予本次监听完整观察窗口，不把离线时间当成新故障。
+    this.watchBaseline = Date.now()
+    this.nextDecisionAt = this.watchBaseline + 180000
+    this.state.previewMonitoring = null
+    if (!terminal.has(this.state.remoteStatus) && this.state.cancelState !== 'requested') {
+      this.watchdogTimer = setInterval(() => {
+        try { this.checkStall() }
+        catch { this.log({ event: 'monitor', reason: 'handler-error' }) }
+      }, 5000)
+    }
+    void this.initialize()
+  }
+
+  private monitoring(): NonNullable<PreviewSnapshot['previewMonitoring']> {
+    return { mode: this.state.previewMonitoring?.staleSince || this.socket?.readyState !== WebSocket.OPEN ? 'polling' : 'websocket',
+      ...(this.lastMediaAt ? { lastMediaAt: new Date(this.lastMediaAt).toISOString() } : {}),
+      ...(this.lastMessageAt ? { lastMessageAt: new Date(this.lastMessageAt).toISOString() } : {}),
+      ...(this.lastQueryAt ? { lastQueryAt: new Date(this.lastQueryAt).toISOString() } : {}) }
+  }
+
+  private staleNotice(): string {
+    const elapsed = Math.floor((Date.now() - Math.max(this.lastMediaAt, this.watchBaseline)) / 1000)
+    const latest = this.lastMediaAt ? `最后画面：${new Date(this.lastMediaAt).toLocaleTimeString('zh-CN', { hour12: false })}` : '本次监听尚未收到新画面'
+    return `预览已连续 ${elapsed} 秒未更新（${latest}）。正在轮询平台状态和视频结果；轮询无法补回中间采样画面，不能据此判定远端已停止计费。`
+  }
+
+  private clearWatchdog(): void {
+    if (this.watchdogTimer) clearInterval(this.watchdogTimer)
+    this.watchdogTimer = null
+    this.decisionController?.abort()
+  }
+
+  private checkStall(): void {
+    if (this.stopped || terminal.has(this.state.remoteStatus) || this.state.cancelState === 'requested' || this.state.final) return
+    const now = Date.now()
+    // 平台明确仍在排队且查询正常时，不把正常排队误报为采样卡死。
+    if (this.state.remoteStatus === 'queued' && this.lastQueryAt && now - this.lastQueryAt < 60000) return
+    const elapsed = now - Math.max(this.lastMediaAt, this.watchBaseline)
+    if (now - this.lastMonitorLogAt >= 60000) {
+      this.lastMonitorLogAt = now
+      this.log({ event: 'monitor', reason: elapsed >= 60000 ? 'stale' : 'accepted', durationMs: elapsed, ...this.monitoring() })
+    }
+    if (elapsed < 60000) return
+    this.update({ previewMonitoring: { ...this.monitoring(), mode: 'polling',
+      staleSince: this.state.previewMonitoring?.staleSince ?? new Date(Math.max(this.lastMediaAt, this.watchBaseline) + 60000).toISOString(),
+      awaitingDecision: Boolean(this.decisionController && !this.decisionController.signal.aborted) } })
+    // 独立看门狗不等待 fetch 或轮询，查询超时也能按时询问。
+    if (now >= this.nextDecisionAt && !this.decisionController && this.confirmStall && this.state.cancelState === 'none') {
+      void this.askToStop().catch(() => this.log({ event: 'monitor', reason: 'handler-error' }))
+    }
+  }
+
+  private async askToStop(): Promise<void> {
+    const confirm = this.confirmStall
+    const monitoring = this.state.previewMonitoring
+    if (!confirm || !monitoring) return
+    const decision = new AbortController()
+    this.decisionController = decision
+    let cancelling = false
+    try {
+      this.update({ previewMonitoring: { ...monitoring, awaitingDecision: true } })
+      this.log({ event: 'monitor', reason: 'confirmation', durationMs: Date.now() - Math.max(this.lastMediaAt, this.watchBaseline), ...this.monitoring() })
+      const cancel = await confirm(this.snapshot(), decision.signal)
+      // 弹窗期间有新媒体、任务结束或退出时，旧决定失效，不得取消已恢复的任务。
+      if (decision.signal.aborted || this.stopped || terminal.has(this.state.remoteStatus) || this.state.cancelState !== 'none' || this.state.final) return
+      this.log({ event: 'monitor', reason: cancel ? 'cancel' : 'continue', ...this.monitoring() })
+      if (cancel) { cancelling = true; await this.cancel() }
+    } catch {
+      if (!decision.signal.aborted && !this.stopped) this.log({ event: 'monitor', reason: cancelling ? 'cancel-error' : 'confirmation-failed' })
+    } finally {
+      if (this.decisionController === decision) this.decisionController = null
+      this.nextDecisionAt = Date.now() + 180000
+      if (!this.stopped && !terminal.has(this.state.remoteStatus) && this.state.cancelState !== 'requested' && this.state.previewMonitoring) {
+        this.update({ previewMonitoring: { ...this.state.previewMonitoring, awaitingDecision: false } })
+      }
+    }
+  }
 
   private async initialize(): Promise<void> {
     if (this.state.remoteStatus === 'cancelled' || this.state.cancelState === 'requested') {
@@ -99,7 +210,10 @@ export class RunningHubPreviewSession implements PreviewSession {
   }
 
   stop(): void {
+    if (this.stopped) return
+    this.log({ event: 'socket', reason: 'local-stop', socketAttempt: this.socketAttempt, ...this.monitoring() })
     this.stopped = true
+    this.clearWatchdog()
     this.credential = ''
     this.controller.abort()
     if (this.timer) clearTimeout(this.timer)
@@ -111,20 +225,21 @@ export class RunningHubPreviewSession implements PreviewSession {
   private async request(path: string, body: Record<string, unknown>): Promise<unknown> {
     const endpoint = path.endsWith('/query') ? 'query' : path.endsWith('/outputs') ? 'outputs' : path.endsWith('/cancel') ? 'cancel' : 'workflow'
     let reason: TaskDiagnostic['reason'] = 'network'
+    const startedAt = Date.now()
     try {
       const response = await fetch(`https://www.runninghub.cn${path}`, {
         method: 'POST', redirect: 'error',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.credential}` },
         body: JSON.stringify(body), signal: AbortSignal.any([this.controller.signal, AbortSignal.timeout(20000)])
       })
-      this.log({ event: 'request', endpoint, httpStatus: response.status })
+      this.log({ event: 'request', endpoint, httpStatus: response.status, durationMs: Date.now() - startedAt })
       if (!response.ok) { reason = 'http'; throw new Error('RunningHub 请求未成功') }
       const text = await response.text()
       if (text.length > 2 * 1024 * 1024) { reason = 'oversized'; throw new Error('任务查询响应过大') }
       reason = 'json'
       return JSON.parse(text) as unknown
     } catch (error) {
-      this.log({ event: 'request-error', endpoint, reason: error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : reason })
+      this.log({ event: 'request-error', endpoint, reason: error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : reason, durationMs: Date.now() - startedAt })
       throw error
     }
   }
@@ -160,17 +275,50 @@ export class RunningHubPreviewSession implements PreviewSession {
       // 已确认终态的历史结果补查不得因平台过期/滞后响应重新占用并发。
       const remoteStatus = terminal.has(this.state.remoteStatus) ? this.state.remoteStatus : reportedStatus
       const now = new Date().toISOString()
+      this.lastQueryAt = Date.now()
+      if (remoteStatus === 'queued') {
+        this.watchBaseline = Date.now()
+        this.nextDecisionAt = this.watchBaseline + 180000
+        this.decisionController?.abort()
+        this.update({ previewMonitoring: this.monitoring(), stage: '远端排队中', notice: '' })
+      }
+      if (this.state.remoteStatus === 'queued' && remoteStatus !== 'queued') {
+        this.watchBaseline = Date.now()
+        this.nextDecisionAt = this.watchBaseline + 180000
+      }
       this.log({ event: 'query', remoteStatus: reportedStatus, count: result.results?.length ?? 0 })
       this.update({ remoteStatus,
         ...(remoteStatus === 'running' && !this.state.runningObservedAt ? { runningObservedAt: now } : {}),
         ...(terminal.has(remoteStatus) && !this.state.completedAt ? { completedAt: now } : {}) })
-      // 标记工作流可在等待段返回成片；只接纳平台直链，不拼接 /view 或猜测文件位置。
-      if (!terminal.has(remoteStatus) && this.workflow?.capabilities.stopAfterFinalDownload) {
+      // WebSocket 不稳定时，轮询也接纳平台已经返回的视频；不猜测中间采样地址。
+      if (!terminal.has(remoteStatus)) {
+        const videos: PreviewMedia[] = []
         for (const output of result.results ?? []) {
-          const role = output.nodeId ? this.workflow.videoOutputs.find((item) => item.nodeId === output.nodeId)?.kind
-            : classifyWorkflowVideo(output.url, this.workflow)
-          if (role === 'final' && output.outputType.toLowerCase() === 'mp4' && allowedMediaUrl(output.url)
-            && this.state.final?.source !== output.url) this.media('final', { source: output.url, mime: 'video/mp4', receivedAt: now })
+          const role = this.workflow ? output.nodeId ? this.workflow.videoOutputs.find((item) => item.nodeId === output.nodeId)?.kind
+            : classifyWorkflowVideo(output.url, this.workflow) : null
+          if (output.outputType.toLowerCase() !== 'mp4') {
+            this.log({ event: 'output', endpoint: 'query', reason: 'unsupported-type' })
+            continue
+          }
+          if (!allowedMediaUrl(output.url)) {
+            this.log({ event: 'output', endpoint: 'query', reason: 'domain-rejected' })
+            continue
+          }
+          const media: PreviewMedia = { source: output.url, mime: 'video/mp4', receivedAt: now }
+          videos.push(media)
+          if (!(this.state.resultVideos ?? []).some((item) => item.source === media.source)) {
+            this.log({ event: 'output', endpoint: 'query', reason: 'accepted', role: role ?? 'unclassified' })
+          }
+          if (role) this.media(role, media)
+        }
+        const existing = this.state.resultVideos ?? []
+        const added = videos.filter((media) => !existing.some((item) => item.source === media.source))
+        if (added.length) {
+          this.lastMediaAt = Date.now()
+          this.nextDecisionAt = this.lastMediaAt + 180000
+          this.decisionController?.abort()
+          this.update({ resultVideos: [...existing, ...added].slice(0, 100), previewMonitoring: this.monitoring(),
+            stage: this.state.final ? '已取得成片，继续核对远端状态' : '已取得平台视频，继续核对远端状态', notice: '' })
         }
       }
       if (remoteStatus === 'cancelled') {
@@ -258,7 +406,7 @@ export class RunningHubPreviewSession implements PreviewSession {
       if (this.state.cancelState === 'requested') return
       const canPreview = this.workflow && (this.workflow.samplingNodes.length > 0 || this.workflow.videoOutputs.length > 0)
       if (!canPreview) this.update({ connection: 'connected', stage: remoteStatus === 'queued' ? '远端排队中' : '正在查询远端任务' })
-      if (canPreview && (!this.socket || this.socket.readyState === WebSocket.CLOSED)) {
+      if (canPreview && Date.now() >= this.socketRetryAt && (!this.socket || this.socket.readyState === WebSocket.CLOSED)) {
         // 仅此兼容路径获取 netWssUrl；业务终态始终来自 V2，不把旧 outputs 当新查询结构。
         const legacy = legacySchema.parse(await this.request('/task/openapi/outputs', { apiKey: this.credential, taskId: this.state.taskId }))
         if (this.stopped || this.snapshot().cancelState === 'requested') return
@@ -266,15 +414,15 @@ export class RunningHubPreviewSession implements PreviewSession {
         const url = connection.success ? connection.data.netWssUrl : null
         this.log({ event: 'request', endpoint: 'outputs', platformCode: legacy.code })
         if (url) {
-          if (!allowedSocketUrl(url)) throw new Error('平台返回的监听域名尚未获准')
+          if (!allowedSocketUrl(url)) {
+            this.log({ event: 'socket', reason: 'domain-rejected' })
+            throw new Error('平台返回的监听域名尚未获准')
+          }
           this.openSocket(url)
         } else {
           this.log({ event: 'socket', reason: connection.success ? 'missing-socket' : 'schema' })
           this.update({ connection: 'connecting', stage: remoteStatus === 'queued' ? '远端排队中' : '等待平台分配预览连接' })
         }
-      }
-      if (this.state.capabilities.sampling === true && this.connectedAt && !this.state.sampling && !this.state.draft && Date.now() - this.connectedAt > 60000) {
-        this.update({ notice: '平台尚未转发采样预览事件；任务查询继续，是否支持自定义事件需实测确认' })
       }
       this.failures = 0
     } catch (error) {
@@ -291,6 +439,7 @@ export class RunningHubPreviewSession implements PreviewSession {
       }
       this.update({
         connection: 'reconnecting',
+        previewMonitoring: { ...this.state.previewMonitoring, ...this.monitoring(), mode: 'polling' },
         notice: this.state.cancelState === 'requested'
           ? '取消已受理，但远端终态查询失败；不会自动重提，请核对原任务状态'
           : '查询或预览连接不可用，将继续查询；如持续失败请检查 Key、任务归属及平台连接支持'
@@ -301,61 +450,117 @@ export class RunningHubPreviewSession implements PreviewSession {
 
   private openSocket(url: string): void {
     if (this.stopped) return
-    const socket = new WebSocket(url)
+    const attempt = ++this.socketAttempt
+    this.log({ event: 'socket', reason: 'connecting', socketAttempt: attempt })
+    let socket: WebSocket
+    try { socket = new WebSocket(url) }
+    catch {
+      this.log({ event: 'socket', reason: 'network', socketAttempt: attempt })
+      this.socketRetryAt = Date.now() + 15000
+      throw new Error('预览连接创建失败，继续轮询')
+    }
     this.socket = socket
+    let openedAt = 0
+    let handshakeTimedOut = false
     if (this.handshakeTimer) clearTimeout(this.handshakeTimer)
     this.handshakeTimer = setTimeout(() => {
-      if (this.socket === socket && socket.readyState === WebSocket.CONNECTING) socket.close()
+      if (this.socket === socket && socket.readyState === WebSocket.CONNECTING) {
+        this.log({ event: 'socket', reason: 'timeout', socketAttempt: attempt, durationMs: 20000 })
+        handshakeTimedOut = true
+        socket.close()
+      }
     }, 20000)
     socket.addEventListener('open', () => {
       if (this.stopped || this.socket !== socket) return
       if (this.handshakeTimer) clearTimeout(this.handshakeTimer)
-      this.connectedAt = Date.now()
-      this.log({ event: 'socket', reason: 'accepted' })
-      this.update({ connection: 'connected', notice: '', stage: '等待工作流预览' })
+      openedAt = Date.now()
+      this.log({ event: 'socket', reason: 'accepted', socketAttempt: attempt })
+      this.update({ connection: 'connected', notice: '', stage: this.state.sampling ? this.state.stage : '等待工作流预览',
+        previewMonitoring: { ...this.state.previewMonitoring, ...this.monitoring() } })
     })
     socket.addEventListener('message', (event) => {
       if (this.stopped || this.socket !== socket) return
-      if (typeof event.data !== 'string') { this.log({ event: 'socket', reason: 'unsupported-type' }); return }
-      if (event.data.length > 25 * 1024 * 1024) { this.log({ event: 'socket', reason: 'oversized' }); return }
-      try { this.receive(JSON.parse(event.data) as unknown) } catch { /* 畸形事件不改变已有媒体和任务状态。 */ }
+      this.lastMessageAt = Date.now()
+      if (typeof event.data !== 'string') {
+        const length = event.data instanceof Blob ? event.data.size : event.data instanceof ArrayBuffer ? event.data.byteLength : 0
+        this.log({ event: 'socket-message', sourceEvent: 'binary', reason: 'unsupported-type', payloadLength: length, socketAttempt: attempt })
+        return
+      }
+      const length = event.data.length
+      if (length > 25 * 1024 * 1024) { this.log({ event: 'socket-message', reason: 'oversized', payloadLength: length, socketAttempt: attempt }); return }
+      let value: unknown
+      try { value = JSON.parse(event.data) as unknown }
+      catch { this.log({ event: 'socket-message', reason: 'json', payloadLength: length, socketAttempt: attempt }); return }
+      try { this.receive(value, length) }
+      catch { this.log({ event: 'socket-message', reason: 'handler-error', payloadLength: length, socketAttempt: attempt }) }
     })
     const disconnected = () => {
       if (this.stopped || this.socket !== socket || terminal.has(this.state.remoteStatus) || this.state.cancelState === 'requested') return
       if (this.handshakeTimer) clearTimeout(this.handshakeTimer)
-      this.log({ event: 'socket', reason: 'closed' })
-      this.update({ connection: 'reconnecting', notice: '预览连接已断开，保留最近画面并等待重连' })
+      this.socketRetryAt = Date.now() + 15000
+      this.update({ connection: 'reconnecting', previewMonitoring: { ...this.state.previewMonitoring, ...this.monitoring(), mode: 'polling' },
+        notice: '预览连接异常，已使用轮询查询平台状态和视频结果；保留最近画面并等待重连' })
     }
-    socket.addEventListener('error', disconnected)
-    socket.addEventListener('close', disconnected)
+    socket.addEventListener('error', () => {
+      this.log({ event: 'socket', reason: 'network', socketAttempt: attempt, ...this.monitoring() })
+      disconnected()
+    })
+    socket.addEventListener('close', (event) => {
+      // 关闭文本可能包含签名、路径或凭证，只记录是否提供，保留安全的数字关闭码。
+      this.log({ event: 'socket', reason: 'closed', socketAttempt: attempt, closeCode: event.code,
+        closeReason: event.reason ? 'provided-redacted' : 'empty', wasClean: event.wasClean,
+        closeOrigin: this.stopped ? 'local-stop' : this.state.cancelState === 'requested' ? 'cancel'
+          : terminal.has(this.state.remoteStatus) ? 'terminal' : handshakeTimedOut ? 'handshake-timeout' : 'transport',
+        durationMs: openedAt ? Math.max(0, Date.now() - openedAt) : 0, ...this.monitoring() })
+      disconnected()
+    })
   }
 
-  private receive(value: unknown): void {
+  private receive(value: unknown, payloadLength: number): void {
     if (this.state.remoteStatus === 'cancelled' || this.state.cancelState === 'requested') return
     const result = eventSchema.safeParse(value)
-    if (!result.success) return
+    if (!result.success) { this.log({ event: 'socket-message', reason: 'schema', payloadLength, socketAttempt: this.socketAttempt }); return }
     const { type, data } = result.data
-    if (typeof data.taskId === 'string' && data.taskId !== this.state.taskId) return
+    const sourceEvent = socketEventTypes.has(type) ? type as TaskDiagnostic['sourceEvent'] : 'other'
+    this.log({ event: 'socket-message', sourceEvent, payloadLength, socketAttempt: this.socketAttempt,
+      ...(sourceEvent === 'other' ? { eventTypeHash: createHash('sha256').update(type).digest('hex').slice(0, 16) } : {}),
+      reason: sourceEvent === 'other' ? 'unknown-event' : 'accepted' })
+    if (typeof data.taskId === 'string' && data.taskId !== this.state.taskId) {
+      this.log({ event: 'socket-message', sourceEvent, reason: 'task-mismatch' })
+      return
+    }
     if (type === 'kj_preview_override') {
-      const sampling = this.workflow ? parseSampling(data, this.workflow) : null
-      this.log({ event: 'sampling', reason: sampling ? 'accepted' : 'schema', count: sampling?.media ? 1 : 0 })
+      const inspected = this.workflow ? inspectSampling(data, this.workflow) : { sampling: null, reason: 'schema' as const }
+      const { sampling } = inspected
+      const nodeId = String(data.node_id ?? '')
+      this.log({ event: 'sampling', sourceEvent, reason: inspected.reason, count: sampling?.media ? 1 : 0,
+        ...(this.workflow?.samplingNodes.includes(nodeId) ? { nodeId } : {}),
+        ...(sampling ? { step: sampling.step, total: sampling.total } : {}),
+        ...(sampling?.media ? { mime: sampling.media.mime } : {}),
+        payloadLength: typeof data.image === 'string' ? data.image.length : 0 })
       if (!sampling) return
       this.update({ step: sampling.step, total: sampling.total, samplingStep: sampling.step, samplingTotal: sampling.total,
         ...(!this.state.runningObservedAt && !terminal.has(this.state.remoteStatus) ? { runningObservedAt: new Date().toISOString() } : {}),
-        stage: this.state.draft ? '低清已就绪，继续处理最终成片' : '采样中', notice: '' })
+        ...(sampling.media ? { stage: this.state.draft ? '低清已就绪，继续处理最终成片' : '采样中', notice: '' } : {}) })
       if (sampling.media) this.media('sampling', sampling.media)
     } else if (type === 'executed' && typeof data.node === 'string') {
       const output = this.workflow ? parseOutput(data.node, data.output, this.workflow) : null
       if (output) {
+        this.log({ event: 'output', sourceEvent, reason: 'accepted', role: output.kind })
         this.media(output.kind, output.media)
         if (output.kind === 'draft') this.update({ stage: '低清视频已就绪，等待最终成片' })
-      }
+      } else this.log({ event: 'output', sourceEvent, reason: 'schema' })
     } else if (type === 'progress' && typeof data.value === 'number' && typeof data.max === 'number') {
       if (Number.isFinite(data.value) && Number.isFinite(data.max) && data.value >= 0 && data.max > 0) {
+        this.log({ event: 'socket-message', sourceEvent, step: data.value, total: data.max })
         this.update({ step: Math.min(data.value, data.max), total: data.max })
-      }
+      } else this.log({ event: 'socket-message', sourceEvent, reason: 'schema' })
     } else if (type === 'execution_success') {
       this.update({ stage: '执行结束，正在核对远端结果' })
+    } else if (type === 'progress_state') {
+      this.log({ event: 'socket-message', sourceEvent, reason: 'unsupported-type' })
+    } else if (type === 'progress' || type === 'executed') {
+      this.log({ event: 'socket-message', sourceEvent, reason: 'schema' })
     }
   }
 
@@ -372,6 +577,7 @@ export class RunningHubPreviewSession implements PreviewSession {
       const response = z.object({ code: z.number() }).parse(await this.request('/task/openapi/cancel', {
         apiKey: this.credential, taskId: this.state.taskId
       }))
+      this.log({ event: 'request', endpoint: 'cancel', platformCode: response.code })
       if (terminal.has(this.state.remoteStatus) || this.stopped) return
       if (response.code !== 0) {
         this.update({ cancelState: 'rejected', notice: '取消被平台拒绝，请核对原账户和任务；任务状态继续查询' })

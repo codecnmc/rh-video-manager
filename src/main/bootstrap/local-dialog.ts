@@ -12,6 +12,7 @@ export interface LocalDialogOptions {
   tone?: 'warning' | 'error'
   details?: { label: string; value: string }[]
   hint?: string
+  signal?: AbortSignal
 }
 
 const dialogWindows = new WeakSet<BrowserWindow>()
@@ -24,6 +25,7 @@ function escapeHtml(value: string): string {
 
 // 独立本地文档不依赖 Vite、主界面或 IPC，启动失败和未保存退出时也能显示。
 export async function showLocalDialog(options: LocalDialogOptions): Promise<boolean> {
+  if (options.signal?.aborted) return false
   const parent = options.parent && !options.parent.isDestroyed() ? options.parent : undefined
   const window = new BrowserWindow({ width: 580, height: options.details?.length ? 410 : 300, minWidth: 480, minHeight: 280,
     title: options.title, frame: false, show: false, resizable: true, autoHideMenuBar: true,
@@ -44,6 +46,8 @@ export async function showLocalDialog(options: LocalDialogOptions): Promise<bool
     }
   })
   window.once('closed', () => finish(false))
+  const abort = () => finish(false)
+  options.signal?.addEventListener('abort', abort, { once: true })
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', (event, url) => {
     event.preventDefault()
@@ -66,5 +70,6 @@ export async function showLocalDialog(options: LocalDialogOptions): Promise<bool
     await window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
     if (!window.isDestroyed()) { window.show(); window.focus() }
   } catch { finish(false) }
-  return result
+  try { return await result }
+  finally { options.signal?.removeEventListener('abort', abort) }
 }

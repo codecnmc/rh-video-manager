@@ -79,6 +79,7 @@ function PreviewSlot({ preview, kind, onNotice }: Pick<PreviewPanelProps, 'previ
   const [duration, setDuration] = useState<{ source: string; seconds: number } | null>(null)
   const seconds = media && duration?.source === media.source ? duration.seconds : null
   const noSamplingAtEnd = kind === 'sampling' && !media && preview && ['success', 'failed', 'cancelled'].includes(preview.remoteStatus)
+  const stale = kind === 'sampling' && Boolean(preview?.previewMonitoring?.staleSince)
   const hasConsumption = preview?.consumption?.points != null && !preview.consumption.conflictingFields.includes('points') && /^\d{8,30}$/.test(preview.taskId)
   async function download() {
     if (!preview) return
@@ -89,7 +90,7 @@ function PreviewSlot({ preview, kind, onNotice }: Pick<PreviewPanelProps, 'previ
   }
   return <section className={`preview-slot preview-slot-${kind}`} aria-label={labels[kind]}>
     <div className="early-heading"><span><FontAwesomeIcon icon={kind === 'sampling' ? faTowerBroadcast : kind === 'draft' ? faVideo : faClapperboard} /> {labels[kind]}</span>
-      <span className={media ? 'text-success' : 'muted'}>{localAssetId ? '已存入素材库 · 本地播放' : archive?.status === 'downloading' ? '正在存入素材库' : media ? '可播放' : noSamplingAtEnd ? '任务已结束' : '等待中'}</span></div>
+      <span className={stale ? 'field-error' : media ? 'text-success' : 'muted'}>{stale ? '画面已停更 · 正在轮询' : localAssetId ? '已存入素材库 · 本地播放' : archive?.status === 'downloading' ? '正在存入素材库' : media ? '可播放' : noSamplingAtEnd ? '任务已结束' : '等待中'}</span></div>
     <div className="main-media">
       {media ? <MediaView media={media} kind={kind} onDuration={(value) => setDuration({ source: media.source, seconds: value })} /> : <div className="media-empty"><FontAwesomeIcon icon={kind === 'sampling' ? faTowerBroadcast : faClapperboard} />
         <strong>{canRefresh ? extracting ? '正在提取下载链接' : '任务已完成，暂未取得成片链接' : preview ? capabilityLabel(preview, kind) : '尚无生成结果'}</strong></div>}

@@ -11,6 +11,7 @@ import { VoiceService } from '../modules/voices'
 import { app, BrowserWindow, Notification } from 'electron'
 import { WindowClosePrompts } from './window-close-prompts'
 import { isLocalDialog, showLocalDialog } from './local-dialog'
+import { TaskStallPrompts } from './task-stall-prompts'
 import { join } from 'node:path'
 import { mkdirSync } from 'node:fs'
 import { recoverDirectory } from './startup-directory'
@@ -206,9 +207,11 @@ export async function initializeWorkbench(): Promise<boolean> {
       })
     } catch { return false }
   }
+  const stallPrompts = new TaskStallPrompts()
   const previews: PreviewService = new PreviewService((options) => {
     const sessionOptions = { ...options, diagnose: (entry: Parameters<TaskDiagnostics['append']>[0]) => diagnostics.append(entry) }
-    return options.initial.provider === 'comfyui' ? new ComfyPreviewSession(sessionOptions) : new RunningHubPreviewSession(sessionOptions)
+    return options.initial.provider === 'comfyui' ? new ComfyPreviewSession(sessionOptions) : new RunningHubPreviewSession({ ...sessionOptions,
+      confirmStall: (snapshot, signal) => stallPrompts.confirm(snapshot, signal) })
   }, (event) => {
     emitPreview(generation?.onPreview(event) ?? event)
     if (event.type === 'state' && event.state.connection === 'completed' &&

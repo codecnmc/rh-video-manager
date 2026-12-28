@@ -118,6 +118,7 @@ export function TaskQueue({ tasks, projects, actions, loading, error, onReload, 
         const draft = indexed?.drafts.get(task.draftId)
         const { position, total } = waitingIndex.get(task.id) ?? { position: 0, total: 0 }
         const terminal = ['success', 'failed', 'cancelled'].includes(queueStatus(task))
+        const stale = !terminal && task.cancelState === 'none' && Boolean(task.previewMonitoring?.staleSince)
         return <TableRow key={task.id}><TableCell className="queue-selection"><CheckboxField aria-label={`选择任务 ${task.taskId || task.id}`} disabled={actionBusy || terminal || !task.taskId} checked={chosen.some((item) => item.id === task.id)} onChange={(event) => batch.setSelected((current) => event.target.checked ? [...current, task.id] : current.filter((id) => id !== task.id))} /></TableCell><TableCell className="task-id" title={task.taskId || task.id}>{task.taskId || (task.localQueue ? '本地等待' : task.remoteStatus === 'cancelled' ? '未提交' : '尚未取得远端 ID')}<small>{task.provider === 'comfyui' ? `ComfyUI · ${task.sourceName ?? '本地来源'}` : 'RunningHub'}</small></TableCell><TableCell title={`${project?.name ?? '项目不可用'} / ${draft?.title ?? '草稿不可用'}`}>{draft?.title ?? '草稿不可用'}<small className="queue-project-name">{project?.name ?? '项目不可用'}</small></TableCell>
           <TableCell className="queue-duration-cell"><TaskDuration task={task} /></TableCell>
           <TableCell className="queue-status-cell"><div className="queue-status-heading"><span className={`task-status queue-status-badge status-${queueStatus(task)}`}>{queueLabel(task)}</span>
@@ -127,8 +128,9 @@ export function TaskQueue({ tasks, projects, actions, loading, error, onReload, 
               {task.localReservationReleasedAt && <p>{task.cancelState === 'requested' ? '取消已受理 · 已解除本地占位，不再自动核实' : '已解除本地占位 · 不代表远端已取消'}</p>}
               {!terminal && task.cancelState !== 'none' && <p>{task.cancelState === 'requested' ? '取消已受理，正在核对远端终态；不保证退款' : task.cancelState === 'requesting' ? '正在请求取消' : '取消异常待核对'}</p>}
             </details>}</div>
-            <small className="queue-status-timing">{task.localQueue ? `账号队列 · 第 ${position}/${total} 位` : <TaskTiming task={task} />}</small></TableCell>
-          <TableCell className="muted">{task.draft ? '低清已就绪' : task.sampling ? terminal || task.cancelState === 'requested' ? '采样已保存' : '采样中' : terminal ? '无采样' : '等待预览'}{task.final ? ' · 成片已就绪' : task.resultVideos?.length ? ' · 有未分类输出' : ''}</TableCell>
+            <small className="queue-status-timing">{task.localQueue ? `账号队列 · 第 ${position}/${total} 位` : <TaskTiming task={task} />}</small>
+            {stale && <small className="field-error" role="status">{task.previewMonitoring?.awaitingDecision ? '长时间无更新，等待是否中止' : '预览超过 60 秒未更新'}</small>}</TableCell>
+          <TableCell className={stale ? 'field-error' : 'muted'} title={stale ? task.notice : undefined}>{stale ? '预览已停更 · 轮询中' : task.draft ? '低清已就绪' : task.sampling ? terminal || task.cancelState === 'requested' ? '采样已保存' : '采样中' : terminal ? '无采样' : '等待预览'}{task.final ? ' · 成片已就绪' : task.resultVideos?.length ? ' · 有未分类输出' : ''}</TableCell>
           <TableCell><fieldset className="queue-action-fieldset" disabled={batch.busy}><div className="button-row"><Button variant="ghost" size="icon" title="查看预览" aria-label="查看预览" disabled={!draft} onClick={() => onSelect(task)}><FontAwesomeIcon icon={faEye} /></Button>
             {task.localQueue ? <>
               <Button variant="ghost" size="icon" disabled={actionBusy} title={task.localQueue.paused ? '继续排队' : '暂停排队'} aria-label={task.localQueue.paused ? '继续排队' : '暂停排队'} onClick={() => void control(task, task.localQueue?.paused ? 'resume' : 'pause')}><FontAwesomeIcon icon={task.localQueue.paused ? faPlay : faPause} /></Button>

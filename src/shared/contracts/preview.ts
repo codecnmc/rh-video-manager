@@ -43,6 +43,15 @@ export const continuityReferenceSchema = z.object({
   error: z.string().max(1000).optional()
 })
 
+export const previewMonitoringSchema = z.object({
+  mode: z.enum(['websocket', 'polling']),
+  staleSince: z.string().datetime().optional(),
+  lastMessageAt: z.string().datetime().optional(),
+  lastMediaAt: z.string().datetime().optional(),
+  lastQueryAt: z.string().datetime().optional(),
+  awaitingDecision: z.boolean().optional()
+})
+
 export interface PreviewSnapshot {
   id: string
   taskId: string
@@ -69,6 +78,7 @@ export interface PreviewSnapshot {
   resultVideos?: PreviewMedia[]
   finalArchive?: { status: 'downloading' | 'ready' | 'failed'; source: string; attempts: number; assetId?: string; error?: string }
   continuityReference?: z.infer<typeof continuityReferenceSchema>
+  previewMonitoring?: z.infer<typeof previewMonitoringSchema> | null
   localQueue?: { order: number; paused: boolean }
   stage: string
   step: number
@@ -105,6 +115,7 @@ export const previewSnapshotSchema = z.object({
   finalArchive: z.object({ status: z.enum(['downloading', 'ready', 'failed']), source: z.string().max(10000),
     attempts: z.number().int().nonnegative(), assetId: z.string().uuid().optional(), error: z.string().max(1000).optional() }).optional(),
   continuityReference: continuityReferenceSchema.optional(),
+  previewMonitoring: previewMonitoringSchema.nullable().optional(),
   step: z.number().nonnegative(), total: z.number().nonnegative(), samplingStep: z.number().nonnegative(), samplingTotal: z.number().nonnegative(),
   sampling: previewMediaSchema.nullable(), draft: previewMediaSchema.nullable(), final: previewMediaSchema.nullable(),
   notice: z.string().max(5000), cancelState: z.enum(['none', 'requesting', 'requested', 'uncertain', 'rejected'])

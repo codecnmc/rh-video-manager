@@ -51,6 +51,23 @@ test('日志无法写入时不抛出到任务，导出明确报错', () => {
   } finally { rmSync(directory, { recursive: true, force: true }) }
 })
 
+test('WebSocket 新诊断字段可持久化导出，关闭原文等额外字段被剔除', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'video-diagnostics-'))
+  try {
+    const id = randomUUID()
+    const logs = new TaskDiagnostics(directory)
+    logs.append({ id, taskId: '1234567890', event: 'socket', reason: 'closed', socketAttempt: 2,
+      closeCode: 1006, closeReason: 'provided-redacted', closeOrigin: 'transport', wasClean: false,
+      lastMessageAt: '2026-12-28T00:00:00Z', durationMs: 180000,
+      ...{ rawCloseReason: 'SECRET', netWssUrl: 'wss://www.runninghub.cn/ws?token=SECRET' } })
+    const exported = new TaskDiagnostics(directory).read(id)
+    assert.match(exported, /"closeCode":1006/)
+    assert.match(exported, /"socketAttempt":2/)
+    assert.match(exported, /"closeOrigin":"transport"/)
+    assert.equal(exported.includes('SECRET'), false)
+  } finally { rmSync(directory, { recursive: true, force: true }) }
+})
+
 test('播放 CSP 明确允许 TOS 单域，不开放整个对象存储服务', () => {
   const config = readFileSync(new URL('../electron.vite.config.ts', import.meta.url), 'utf8')
   assert.match(config, /media-src[^\n]+https:\/\/rh-comfyui01\.tos-cn-beijing\.volces\.com/)

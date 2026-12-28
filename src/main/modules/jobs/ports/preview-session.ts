@@ -14,6 +14,7 @@ export interface PreviewSessionOptions {
   workflowDefinition?: string
   emit: (event: PreviewEvent) => void
   diagnose?: (entry: TaskDiagnostic) => void
+  confirmStall?: (snapshot: PreviewSnapshot, signal: AbortSignal) => Promise<boolean>
 }
 
 export type PreviewSessionFactory = (options: PreviewSessionOptions) => PreviewSession
