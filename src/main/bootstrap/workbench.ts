@@ -1,3 +1,4 @@
+import { directorWorkflowIds } from '../../shared/contracts/video'
 import { GenerationSourcesService, SqliteGenerationSources } from '../modules/generation-sources'
 import { ComfySourceInspector, parseComfyGraph } from '../providers/comfyui/client'
 import { ComfyGenerationGateway } from '../providers/comfyui/generation-gateway'
@@ -48,6 +49,7 @@ import { SqliteAssetRepository } from '../infrastructure/database/asset-reposito
 import { registerAssetProtocol } from '../infrastructure/files/asset-protocol'
 import { AssetMcpServer } from '../mcp/asset-server'
 import { FfmpegMediaInspector } from '../infrastructure/files/ffmpeg-media-inspector'
+import { DirectorAccess } from '../infrastructure/security/director-access'
 import { SqliteMcpTokenStore } from '../infrastructure/security/mcp-token-store'
 import { SqliteAccountRepository } from '../infrastructure/database/account-repository'
 import { SqliteWorkflowRepository } from '../infrastructure/database/workflow-repository'
@@ -226,7 +228,7 @@ export async function initializeWorkbench(): Promise<boolean> {
   })
   const accounts = new AccountService(new SqliteAccountRepository(database.connection), new SafeStorageCredentialVault(), new RunningHubAccountGateway(), randomUUID)
   const workflows = new WorkflowService(new SqliteWorkflowRepository(database.connection), new RunningHubWorkflowGateway(), randomUUID,
-    '', JSON.stringify(h3AcceleratedTemplate, null, 2), { 'qwen3-voice-design': JSON.stringify(qwen3VoiceTemplate, null, 2), 'voxcpm2-voice-clone': JSON.stringify(voxcpm2VoiceTemplate, null, 2) }, sources)
+    '', JSON.stringify(h3AcceleratedTemplate, null, 2), { 'qwen3-voice-design': JSON.stringify(qwen3VoiceTemplate, null, 2), 'voxcpm2-voice-clone': JSON.stringify(voxcpm2VoiceTemplate, null, 2) }, sources, accounts)
   const assembly = new AssemblyService(new SqliteAssemblyRepository(database.connection), { get: (id) => library.get(id) }, randomUUID)
   const library: LibraryService = new LibraryService(new SqliteAssetRepository(database.connection),
     new ManagedReferenceFiles(join(mediaDirectory, 'assets')), randomUUID, (id) => {
@@ -269,7 +271,7 @@ export async function initializeWorkbench(): Promise<boolean> {
         const account = enabled.find((item) => item.id === workflow.accountId)
         if (!account || workflow.provider === 'comfyui' || !workflow.enabled || (workflow.kind ?? 'video') !== 'video') return []
         return [{ id: workflow.id, provider: 'rh' as const, accountId: account.id,
-          name: ['RH', account.name, workflow.name].join(' · '), version: account.id + '/' + workflow.workflowId }]
+          name: ['RH', account.name, workflow.name].join(' · '), workflowId: workflow.workflowId, version: account.id + '/' + workflow.workflowId }]
       })
       const local = sources.list().sources.filter((source) => source.enabled).flatMap((source) =>
         (source.workflows ?? []).filter((workflow) => workflow.enabled && workflow.kind === 'video').map((workflow) => ({
@@ -281,7 +283,8 @@ export async function initializeWorkbench(): Promise<boolean> {
     },
     routes() {
       return accounts.list().accounts.filter((account) => account.enabled).flatMap((account) => {
-        const owned = workflows.list().filter((workflow) => workflow.accountId === account.id && workflow.enabled && (workflow.kind ?? 'video') === 'video')
+        const owned = workflows.list().filter((workflow) => workflow.accountId === account.id && workflow.enabled && (workflow.kind ?? 'video') === 'video'
+          && !directorWorkflowIds.includes(workflow.workflowId))
         const defaults = owned.filter((workflow) => workflow.isDefault)
         const selected = defaults.length === 1 ? defaults[0] : defaults.length === 0 && owned.length === 1 ? owned[0] : undefined
         return selected ? [{ configId: selected.id, accountId: account.id, workflowId: selected.workflowId }] : []
@@ -293,6 +296,10 @@ export async function initializeWorkbench(): Promise<boolean> {
       const draft = current.projects.find((project) => project.id === projectId)?.videoDrafts.find((item) => item.id === draftId)
       if (!draft) throw new Error('视频草稿不存在，请先保存')
       return draft
+    },
+    async videoDuration(path) {
+      const media = await new FfmpegMediaInspector(mediaEngine).inspect(path, 'video', [])
+      return media.duration
     },
     references(draftId, projectId) {
       return references.list(draftId).map((reference) => {
@@ -326,6 +333,7 @@ export async function initializeWorkbench(): Promise<boolean> {
       return { limit: account.queue.concurrentLimit, occupied: account.queue.totalCurrentTasks, externalReservations: workflowRuns?.reservationCount(id) ?? 0 }
     }
   }, {
+    recheckWorkflow: (id, credential, draft) => rhGateway.recheckWorkflow(id, credential, draft),
     queryConsumption: (taskId, credential) => rhGateway.queryConsumption(taskId, credential),
     inspectPreview: (id, credential) => sources.findWorkflow(id) ? comfyGateway.inspectPreview(id) : rhGateway.inspectPreview(id, credential),
     prepare: (id, credential, draft) => sources.findWorkflow(id) ? comfyGateway.prepare(id, credential, draft) : rhGateway.prepare(id, credential, draft)
@@ -554,10 +562,11 @@ export async function initializeWorkbench(): Promise<boolean> {
     }, dataLocation)
   const initializationRequired = await initialization.prepare()
   registerWorkbench(workspace, previews, allowGenerationMedia, accounts, workflows, references, library, mcp, extensions, production, generation,
-    (media) => samplingFiles.forDownload(media), (task) => diagnostics.read(task.id, task.provider === 'comfyui' ? {
+    (media) => samplingFiles.forDownload(media), (task) => diagnostics.read(task.id, {
       event: 'summary', taskId: task.taskId, historicalEventsAvailable: false,
       remoteStatus: task.remoteStatus, step: task.step, total: task.total, samplingAvailable: task.sampling !== null
-    } : undefined), { library: personalLibrary, settings, pages: extensionPages, assembly, assemblyExport,
+    }), { library: personalLibrary, settings, pages: extensionPages, assembly, assemblyExport,
+      directorAccess: new DirectorAccess(database.connection),
       assemblyRenderer: (ffmpeg, ffprobe) => new FfmpegAssemblyRenderer(ffmpeg, ffprobe, assemblyFontDirectory),
       initialization, sources, runs: workflowRuns, voices, mediaEngine, migration, skills, images: imageGeneration, assemblyWindows, workbenchWindows, closePrompts })
   const workflowMonitor = new WorkflowRunMonitor(workflowRuns)

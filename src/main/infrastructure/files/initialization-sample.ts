@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { videoDraftSchema } from '../../../shared/contracts/video'
+import { videoDraftFields } from '../../../shared/contracts/video'
 import type { WorkspaceService } from '../../application/workspace-service'
 import type { SettingsService } from '../../modules/settings'
 import type { LibraryService, ReferenceService } from '../../modules/assets'
@@ -13,7 +13,7 @@ export async function seedInitializationSample(directory: string, projectId: str
   let project = current.projects.find((item) => item.id === projectId)
   if (!project) {
     const template: unknown = JSON.parse(await readFile(join(directory, 'sample-draft.json'), 'utf8'))
-    const draft = videoDraftSchema.omit({ id: true }).parse(template)
+    const draft = videoDraftFields.omit({ id: true }).parse(template)
     current = await workspace.save({ expectedRevision: current.revision, workspace: { ...current, projects: [...current.projects,
       { id: projectId, name: '默认项目', sample: true, episodes: [], videoDrafts: [{ ...draft, id: randomUUID(), generationTarget: settings.preferences().initializationTarget }] }] } })
     project = current.projects.find((item) => item.id === projectId)!

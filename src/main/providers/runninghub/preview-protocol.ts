@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import type { PreviewKind, PreviewMedia } from '../../../shared/contracts/preview'
+import type { PreviewMedia } from '../../../shared/contracts/preview'
+import { outputLabel } from './workflow-preview'
 import type { WorkflowPreviewDefinition } from './workflow-preview'
 
 const kjSchema = z.object({
@@ -59,8 +60,9 @@ const outputSchema = z.object({
   }).passthrough()).optional()
 })
 
-export function parseOutput(node: string, output: unknown, definition: WorkflowPreviewDefinition): { kind: PreviewKind; media: PreviewMedia } | null {
-  const kind = definition.videoOutputs.find((candidate) => candidate.nodeId === node)?.kind
+export function parseOutput(node: string, output: unknown, definition: WorkflowPreviewDefinition) {
+  const entry = definition.videoOutputs.find((candidate) => candidate.nodeId === node)
+  const kind = entry?.kind
   const parsed = outputSchema.safeParse(output)
   if (!kind || !parsed.success) return null
   const direct = parsed.data.video_url
@@ -68,7 +70,7 @@ export function parseOutput(node: string, output: unknown, definition: WorkflowP
     ...(typeof direct === 'string' ? [direct] : direct ?? []).map((url) => ({ url, cos_url: undefined, fileUrl: undefined }))]
   for (const candidate of candidates) {
     const source = candidate.cos_url ?? candidate.url ?? candidate.fileUrl
-    if (source && allowedMediaUrl(source)) return { kind, media: { source, mime: 'video/mp4', receivedAt: new Date().toISOString() } }
+    if (source && allowedMediaUrl(source)) return { kind, media: { source, outputLabel: outputLabel(entry?.prefix), mime: 'video/mp4', receivedAt: new Date().toISOString() } satisfies PreviewMedia }
   }
   return null
 }

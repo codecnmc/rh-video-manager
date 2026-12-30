@@ -1,3 +1,4 @@
+import { directorPrompts } from '../../../shared/director-plan'
 import { openAsBlob } from 'node:fs'
 import { findCombatSwitches } from './combat-switch'
 import { stat } from 'node:fs/promises'
@@ -7,9 +8,10 @@ import type { GenerationGateway, GenerationPlan } from '../../modules/jobs'
 import { GenerationRejectedError } from '../../modules/jobs'
 import type { VideoDraft } from '../../../shared/contracts/video'
 import type { ReferenceKind } from '../../../shared/contracts/references'
-import { inspectWorkflowPreview } from './workflow-preview'
+import { inspectWorkflowPreview, outputLabel } from './workflow-preview'
 import { parseTaskConsumption } from './task-consumption'
 import { prepareNativeH3Graph, type NativeH3MediaBinding } from './native-h3'
+import { prepareDirectorGraph } from './director-h3'
 
 const nodeSchema = z.object({ class_type: z.string().max(200), inputs: z.record(z.string(), z.unknown()) }).passthrough()
 const graphSchema = z.record(z.string().min(1).max(100), nodeSchema).refine((graph) => Object.keys(graph).length <= 5000)
@@ -25,7 +27,7 @@ export async function request(path: string, credential: string, body: NonNullabl
   const response = await fetch(`https://www.runninghub.cn${path}`, { method: 'POST', redirect: 'error',
     headers: { Authorization: `Bearer ${credential}`, ...(json ? { 'Content-Type': 'application/json' } : {}) },
     body, signal: AbortSignal.timeout(timeout) })
-  if (!response.ok || !response.body) throw new Error('RunningHub 请求失败')
+  if (!response.ok || !response.body) throw new Error(`RunningHub 请求失败（HTTP ${response.status}）`)
   const reader = response.body.getReader()
   const chunks: Uint8Array[] = []
   let size = 0
@@ -42,6 +44,45 @@ export async function request(path: string, credential: string, body: NonNullabl
 }
 
 type Graph = z.infer<typeof graphSchema>
+
+const promptTipsSchema = z.object({
+  outputs_to_execute: z.array(z.union([z.string(), z.number()]).transform(String)).optional(),
+  node_errors: z.record(z.string(), z.unknown()).nullish()
+})
+
+// 受理成功也可能只安排部分出口。只保存本地生成的诊断摘要，回执解析失败不能改变受理结果。
+function directorOutputWarning(raw: unknown, graph: Graph): string | undefined {
+  let value = raw
+  if (typeof raw === 'string') {
+    try { value = JSON.parse(raw) as unknown } catch { return }
+  }
+  const tips = promptTipsSchema.safeParse(value)
+  if (!tips.success) return
+  const scheduled = tips.data.outputs_to_execute
+  const missing: string[] = []
+  const invalid = new Set<string>()
+  for (const [id, node] of Object.entries(graph)) {
+    if (scheduled && node.class_type === 'SaveVideo' && !scheduled.includes(id)) {
+      const prefix = String(node.inputs.filename_prefix).replaceAll('\\', '/').split('/').at(-1)
+      const label = outputLabel(prefix)
+      if (label) missing.push(label)
+    }
+    if (!Object.hasOwn(tips.data.node_errors ?? {}, id)) continue
+    switch (node.class_type) {
+      case 'LatentUpscaleModelLoader': invalid.add('放大模型加载'); break
+      case 'MiniMaxH3LatentUpscaleWithModel': invalid.add('H3 画面放大'); break
+      case 'SplitSigmas': invalid.add('二采步数切分'); break
+      case 'ComfySwitchNode': invalid.add('分支选择'); break
+      case 'SamplerCustomAdvanced': invalid.add('采样'); break
+      case 'SaveVideo': invalid.add('视频保存'); break
+      default: invalid.add('工作流输入')
+    }
+  }
+  const messages: string[] = []
+  if (missing.length) messages.push(`RH 受理清单未列出${missing.join('、')}`)
+  if (invalid.size) messages.push(`${[...invalid].join('、')}节点校验失败`)
+  return messages.join('。') || undefined
+}
 
 function withoutNotifications(graph: Graph): Graph {
   const notifications = new Set(Object.keys(graph).filter((id) => graph[id]!.class_type === 'Notif-Webhook'))
@@ -66,11 +107,17 @@ function withoutNotifications(graph: Graph): Graph {
   return graph
 }
 
-export function prepareH3Graph(response: unknown, draft: VideoDraft): { graph: Graph; nodeId: string; previewDefinition: string; applyNativeMedia?: NativeH3MediaBinding } {
+export function prepareH3Graph(response: unknown, draft: VideoDraft, workflowId?: string): { graph: Graph; nodeId: string; previewDefinition: string; applyNativeMedia?: NativeH3MediaBinding } {
   const envelope = envelopeSchema.parse(response)
-  if (envelope.code !== 0) throw new Error('线上工作流读取失败')
+  if (envelope.code !== 0) throw new Error(`线上工作流读取失败（平台码 ${envelope.code}）`)
   const prompt = z.object({ prompt: z.string().max(2 * 1024 * 1024) }).parse(envelope.data).prompt
   const graph = withoutNotifications(graphSchema.parse(JSON.parse(prompt) as unknown))
+  if (draft.director) {
+    const { samplingLabels, ...binding } = prepareDirectorGraph(graph, draft, workflowId)
+    const preview = inspectWorkflowPreview({ code: 0, data: { prompt: JSON.stringify(graph) } })
+    if (preview.capabilities.unclassifiedOutputs || !preview.capabilities.final) throw new Error('线上导演台输出角色不完整')
+    return { graph, ...binding, previewDefinition: JSON.stringify({ ...preview, samplingLabels }) }
+  }
   const combatSwitches = findCombatSwitches(graph)
   if (combatSwitches.length > 1 || draft.combatEnabled && combatSwitches.length !== 1) throw new Error('当前工作流没有唯一可识别的武打开关，请检查所调度账号的默认工作流')
   for (const node of combatSwitches) node.inputs.switch = draft.combatEnabled ?? false
@@ -114,6 +161,40 @@ export function prepareH3Graph(response: unknown, draft: VideoDraft): { graph: G
   return { graph, nodeId, previewDefinition }
 }
 
+// 仅重试只读模板请求。错误信息限状态码和已知错误类别，避免返回响应正文或签名地址。
+async function readWorkflow(workflowId: string, credential: string): Promise<unknown> {
+  const body = JSON.stringify({ apiKey: credential, workflowId })
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await request('/api/openapi/getJsonApiFormat', credential, body, true)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : ''
+      const timeout = error instanceof Error && error.name === 'TimeoutError'
+      const transient = timeout || error instanceof TypeError || /HTTP 50[234]/.test(message)
+      if (attempt === 0 && transient) continue
+      if (timeout) throw new Error('读取线上工作流超时，重试后仍未收到完整响应')
+      if (error instanceof SyntaxError) throw new Error('线上工作流接口返回了无效 JSON')
+      if (/^RunningHub (请求失败（HTTP \d{3}）|响应过大)$/.test(message)) throw new Error('读取线上工作流失败，' + message)
+      throw new Error('连接 RunningHub 工作流接口失败，请检查网络连接')
+    }
+  }
+}
+
+function validateGraph(response: unknown, draft: VideoDraft, workflowId: string) {
+  try {
+    return prepareH3Graph(response, draft, workflowId)
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      const issue = error.issues[0]
+      const field = issue?.path.filter(key => /^(code|data|prompt|inputs|class_type|\d{1,12})$/.test(String(key))).join('.')
+      throw new Error(`线上工作流格式校验失败（${field || '工作流结构'}，${issue?.code ?? '格式错误'}）`)
+    }
+    if (error instanceof SyntaxError) throw new Error('线上工作流的节点图 JSON 无法解析')
+    if (error instanceof Error && /^(请|线上|工作流|通知|当前|长镜头|自动终止|续写|缺少长镜头)/.test(error.message)) throw error
+    throw new Error(`线上工作流已读取，处理${draft.resolution}节点图时发生内部错误`)
+  }
+}
+
 export class RunningHubGenerationGateway implements GenerationGateway {
   async queryConsumption(taskId: string, credential: string) {
     try {
@@ -132,15 +213,33 @@ export class RunningHubGenerationGateway implements GenerationGateway {
     } catch { throw new Error('线上工作流输出角色读取失败，请核对原账号权限和网络；未重新生成') }
   }
 
-  async prepare(workflowId: string, credential: string, draft: VideoDraft): Promise<GenerationPlan> {
-    let prepared: ReturnType<typeof prepareH3Graph>
+  async recheckWorkflow(workflowId: string, credential: string, draft: VideoDraft): Promise<void> {
+    const response = await readWorkflow(workflowId, credential)
     try {
-      prepared = prepareH3Graph(await request('/api/openapi/getJsonApiFormat', credential, JSON.stringify({ apiKey: credential, workflowId }), true), draft)
+      validateGraph(response, draft, workflowId)
     } catch (error) {
-      if (error instanceof Error && !(error instanceof z.ZodError) && /^(请|线上|工作流|通知|当前)/.test(error.message)) throw error
-      throw new Error('线上工作流校验失败，请核对账号权限、H3 节点版本和网络')
+      const director = draft.director
+      if (director?.mode !== 'long' || !(error instanceof Error)) throw error
+      // 每次从同一份 API JSON 重新解析，只改变一个参数，不创建任务。
+      const results = [error.message]
+      function compare(label: string, alternative: VideoDraft) {
+        try {
+          validateGraph(response, alternative, workflowId)
+          results.push(label + '校验通过')
+        } catch {
+          results.push(label + '校验失败')
+        }
+      }
+      if (draft.resolution !== '480P') compare('仅改为 480P', { ...draft, resolution: '480P' })
+      if (director.secondPass !== false) compare('仅关闭二采', { ...draft, director: { ...director, secondPass: false } })
+      if (director.autoStop) compare('仅关闭自动终止', { ...draft, director: { ...director, autoStop: false } })
+      throw new Error(results.join('。'))
     }
-    return { previewDefinition: prepared.previewDefinition,
+  }
+
+  async prepare(workflowId: string, credential: string, draft: VideoDraft): Promise<GenerationPlan> {
+    const prepared = validateGraph(await readWorkflow(workflowId, credential), draft, workflowId)
+    const plan: GenerationPlan = { previewDefinition: prepared.previewDefinition,
       async upload(path, kind) {
         if (!formats[kind].includes(extname(path).toLowerCase())) throw new Error('参考素材格式不受 RunningHub 上传接口支持')
         try {
@@ -164,9 +263,11 @@ export class RunningHubGenerationGateway implements GenerationGateway {
         const names = { image: 'Picture', video: 'Video', audio: 'Audio' }
         const remap = new Map<string, string>()
         for (const { reference } of ordered) remap.set(reference.label, `<${names[reference.kind]} ${++counters[reference.kind]}>`)
-        const prompt = draft.prompt.replace(/<(Picture|Video|Audio) [1-9]\d*>/g, (label) => remap.get(label) ?? label)
+        const remapPrompt = (text: string) => text.replace(/<(Picture|Video|Audio) [1-9]\d*>/g, (label) => remap.get(label) ?? label)
+        const prompt = remapPrompt(draft.prompt)
         if (prepared.applyNativeMedia) {
-          try { prepared.applyNativeMedia(ordered, prompt) }
+          const later = directorPrompts(draft).slice(1).map(remapPrompt)
+          try { prepared.applyNativeMedia(ordered, prompt, later[0], later.slice(1)) }
           catch (error) { throw new GenerationRejectedError(error instanceof Error ? error.message : '原生 H3 媒体映射失败，未提交生成') }
         } else {
           prepared.graph[prepared.nodeId]!.inputs.prompt = prompt
@@ -180,10 +281,21 @@ export class RunningHubGenerationGateway implements GenerationGateway {
         }), true, 60000))
         if (response.code !== 0) {
           if (z.object({ taskId: z.string().min(1) }).safeParse(response.data).success) throw new Error('平台受理状态冲突')
+          if (draft.director) {
+            const rejected = z.object({ promptTips: z.unknown().optional() }).safeParse(response.data)
+            const warning = directorOutputWarning(rejected.data?.promptTips ?? response.data, prepared.graph)
+            if (warning) throw new GenerationRejectedError(`平台拒绝创建任务（业务码 ${response.code}），${warning}`)
+          }
           throw new GenerationRejectedError(`平台拒绝创建任务（业务码 ${response.code}），请检查额度、账号权限或工作流输入`)
         }
-        return z.object({ taskId: z.string().regex(/^\d{8,30}$/) }).parse(response.data).taskId
+        const accepted = z.object({ taskId: z.string().regex(/^\d{8,30}$/), promptTips: z.unknown().optional() }).parse(response.data)
+        if (draft.director && accepted.promptTips) {
+          const warning = directorOutputWarning(accepted.promptTips, prepared.graph)
+          if (warning) plan.outputWarning = warning
+        }
+        return accepted.taskId
       }
     }
+    return plan
   }
 }

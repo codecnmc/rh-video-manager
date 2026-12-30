@@ -30,8 +30,11 @@ function rememberPreviewMuted(muted: boolean): void {
 }
 
 function playbackTime(seconds: number): string {
-  const safe = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0
-  return `${Math.floor(safe / 60)}:${String(safe % 60).padStart(2, '0')}`
+  // 先舍入再拆分分钟，避免 3.999 秒显示成 0:03，或在分钟边界出现 0:60。
+  const ticks = Number.isFinite(seconds) ? Math.max(0, Math.round(seconds * 100)) : 0
+  const minutes = Math.floor(ticks / 6000)
+  const remainder = ((ticks % 6000) / 100).toFixed(2)
+  return `${minutes}:${remainder.padStart(5, '0')}`
 }
 
 export function PreviewVideoPlayer({ source, sampling, label, onDuration, onError, onPlay }: {

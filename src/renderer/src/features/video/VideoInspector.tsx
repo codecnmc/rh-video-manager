@@ -1,12 +1,12 @@
 import { VoicePicker } from '@/features/voices'
 import { confirmAction, showMessage } from '@/components/ui/confirmation'
 import { useEffect, useId, useRef, useState } from 'react'
-import { useForm, type FieldErrors } from 'react-hook-form'
+import { useForm, type FieldErrors, type UseFormReturn } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import type { z } from 'zod'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { faCheck, faFloppyDisk, faTriangleExclamation, faPlay, faGear, faXmark } from '@fortawesome/free-solid-svg-icons'
-import { videoDraftSchema, videoDurationSchema, type VideoDraft } from '@contracts/video'
+import { videoDraftSchema, submittedDurationSchema, directorWorkflowIds, type VideoDraft } from '@contracts/video'
 import type { DraftReference } from '@contracts/references'
 import type { Asset } from '@contracts/assets'
 import { h3PromptSchema } from '@contracts/h3'
@@ -25,7 +25,7 @@ import { DialogueProduction, useSpeechCapabilities } from '@/features/production
 import { useGeneration } from './use-generation'
 import { useGenerationSources, useWorkflows } from '@/features/workflows'
 
-interface VideoInspectorProps {
+export interface VideoInspectorProps {
   draft: VideoDraft
   projectId: string
   saved: boolean
@@ -38,15 +38,66 @@ interface VideoInspectorProps {
   initialTab?: 'video' | 'dialogue'
 }
 
+export function LegacyWorkflowSettings({ form, disabled }: {
+  form: UseFormReturn<z.input<typeof videoDraftSchema>, unknown, VideoDraft>
+  disabled: boolean
+}) {
+  const workflows = useWorkflows()
+  const sources = useGenerationSources()
+  const target = form.watch('generationTarget')
+  const combat = form.watch('combatEnabled') ?? false
+  const remote = (workflows.data ?? []).filter(item => item.provider !== 'comfyui' && item.enabled &&
+    !directorWorkflowIds.includes(item.workflowId) && (item.kind ?? 'video') === 'video' && item.accountId)
+  const local = (sources.data?.sources ?? []).flatMap(source => (source.workflows ?? [])
+    .filter(workflow => workflow.kind === 'video' && workflow.enabled && source.enabled)
+    .map(workflow => ({ source, workflow })))
+  const options: { value: string; label: string; target: VideoDraft['generationTarget'] }[] = [
+    { value: 'auto', label: '自动路由（按规则，默认 RH）', target: undefined },
+    { value: 'rh', label: '仅 RH · 自动选择账号', target: { kind: 'rh' } },
+    ...remote.map(item => ({ value: 'rh:' + item.id, label: 'RH · ' + item.name,
+      target: { kind: 'rh' as const, workflowConfigId: item.id } })),
+    ...local.map(({ source, workflow }) => ({ value: 'comfyui:' + source.id + ':' + workflow.id,
+      label: 'ComfyUI · ' + source.name + ' / ' + workflow.name,
+      target: { kind: 'comfyui' as const, sourceId: source.id, workflowId: workflow.id } }))
+  ]
+  const selected = options.find(({ target: route }) => {
+    if (!target) return !route
+    if (target.kind === 'rh') return route?.kind === 'rh' && route.workflowConfigId === target.workflowConfigId
+    return route?.kind === 'comfyui' && route.sourceId === target.sourceId &&
+      (!target.workflowId || route.workflowId === target.workflowId)
+  })
+  function allowsCombat(route: VideoDraft['generationTarget']) {
+    if (route?.kind === 'comfyui') return false
+    const workflowId = route?.workflowConfigId
+    return remote.some(item => (workflowId ? item.id === workflowId : item.isDefault) && item.capabilities?.combat)
+  }
+  const supportsCombat = allowsCombat(target)
+  return <>
+    <Select value={selected?.value ?? 'unavailable'} disabled={disabled || sources.isPending} onValueChange={value => {
+      const route = options.find(option => option.value === value)
+      if (!route) return
+      const current = form.getValues()
+      form.reset({ ...current, generationTarget: route.target,
+        combatEnabled: combat && !allowsCombat(route.target) ? false : current.combatEnabled
+      }, { keepDefaultValues: true })
+    }}>
+      <SelectTrigger aria-label="生成来源"><SelectValue /></SelectTrigger>
+      <SelectContent>
+        {!selected && <SelectItem value="unavailable" disabled>原工作流不可用</SelectItem>}
+        {options.map(option => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
+      </SelectContent>
+    </Select>
+    <label title={supportsCombat ? '使用加速工作流的武打增强' : '请选择支持武打增强的 RH 工作流'}>
+      <Checkbox checked={combat} disabled={disabled || (!supportsCombat && !combat)}
+        onCheckedChange={checked => form.setValue('combatEnabled', checked === true, { shouldDirty: true })} />武打增强
+    </label>
+    {(sources.error || workflows.error) && <span className="field-error">部分生成来源载入失败</span>}
+  </>
+}
+
 export function VideoInspector({ draft, projectId, saved, saving, externalChanges, onSave, onDirty, onNotice, onSubmitted, initialTab = 'video' }: VideoInspectorProps) {
   const formId = useId()
   const form = useForm<z.input<typeof videoDraftSchema>, unknown, VideoDraft>({ resolver: zodResolver(videoDraftSchema), defaultValues: draft })
-  const workflows = useWorkflows()
-  const sources = useGenerationSources()
-  const generationTarget = form.watch('generationTarget')
-  const localVideoTargets = (sources.data?.sources ?? []).flatMap((source) => (source.workflows ?? []).filter((workflow) => workflow.kind === 'video' && workflow.enabled && source.enabled).map((workflow) => ({ source, workflow })))
-  const generationTargetValue = generationTarget?.kind === 'comfyui' ? `comfyui:${generationTarget.sourceId}:${generationTarget.workflowId ?? localVideoTargets.find((item) => item.source.id === generationTarget.sourceId)?.workflow.id ?? ''}` : generationTarget?.kind === 'rh' ? generationTarget.workflowConfigId ? `rh:${generationTarget.workflowConfigId}` : 'rh' : 'auto'
-  const supportsCombat = workflows.data?.some((workflow) => workflow.enabled && workflow.isDefault && workflow.capabilities?.combat) ?? false
   const references = useDraftReferences(draft.id, saved)
   const generation = useGeneration(projectId, draft.id, onNotice, onSubmitted)
   const [importing, setImporting] = useState(false)
@@ -76,7 +127,7 @@ export function VideoInspector({ draft, projectId, saved, saving, externalChange
   const imageCount = references.data?.filter((reference) => reference.kind === 'image').length ?? 0
   const referencesKnown = !saved || references.data !== undefined
   // 自动档位是派生值，不写入表单，避免仅载入草稿或参考图就产生脏状态。
-  const effectiveInstance = referencesKnown && videoDurationSchema.safeParse(duration).success
+  const effectiveInstance = referencesKnown && submittedDurationSchema.safeParse(duration).success
     ? selectInstanceTier({ duration, instance, instanceMode: mode }, imageCount) : instance
   useEffect(() => { form.reset(draft) }, [draft, form])
   useEffect(() => { onDirty(isDirty || dialogueDirty) }, [isDirty, dialogueDirty, onDirty])
@@ -92,7 +143,7 @@ export function VideoInspector({ draft, projectId, saved, saving, externalChange
     if (!referencesKnown || references.error) { onNotice('参考素材尚未载入，暂不能完成引用检查'); return }
     const continuity = continuousShotInputSchema.safeParse({ ...form.getValues(), references: references.data ?? [] })
     if (!continuity.success) { onNotice(continuity.error.issues[0]?.message ?? '连续镜头引用不完整'); return }
-    const missing = [...form.getValues('prompt').matchAll(/<(Picture|Video|Audio) [1-9]\d*>/g)]
+    const missing = [...result.data.matchAll(/<(Picture|Video|Audio) [1-9]\d*>/g)]
       .find((match) => !references.data?.some((reference) => reference.label === match[0]))
     onNotice(missing ? `未绑定素材：${missing[0]}` : '结构检查通过：六节内容完整，素材引用均已绑定。')
   }
@@ -118,7 +169,7 @@ export function VideoInspector({ draft, projectId, saved, saving, externalChange
     }
     const prompt = assets.find((asset) => asset.kind === 'prompt')
     if (prompt) {
-      if (form.getValues('prompt').trim() && !(await confirmAction('用素材提示词替换当前提示词？'))) return
+      if (form.getValues('prompt')?.trim() && !(await confirmAction('用素材提示词替换当前提示词？'))) return
       form.setValue('prompt', prompt.prompt, { shouldDirty: true, shouldValidate: true })
       form.setValue('promptDocument', '', { shouldDirty: true, shouldValidate: true })
       return
@@ -151,7 +202,7 @@ export function VideoInspector({ draft, projectId, saved, saving, externalChange
       <fieldset className="inspector-scroll video-editor-layout" disabled={saving || generation.pending}>
         <div className="video-title-row"><label htmlFor="video-title">视频名称</label><Input id="video-title" {...form.register('title')} /></div>
         {form.formState.errors.title && <p className="field-error">{form.formState.errors.title.message}</p>}
-        <PromptEditor text={form.watch('prompt')} document={form.watch('promptDocument')} duration={form.watch('duration')} disabled={saving || generation.pending} references={references.data ?? []} busy={importing || generation.pending} onCheckStructure={checkStructure} onOpenLibrary={() => setPicker(true)}
+        <PromptEditor text={form.watch('prompt')} document={form.watch('promptDocument')} duration={duration} disabled={saving || generation.pending} references={references.data ?? []} busy={importing || generation.pending} onCheckStructure={checkStructure} onOpenLibrary={() => setPicker(true)}
           onOpenVoices={() => setVoicePicker(true)} referenceStatus={references.error ? 'error' : referencesKnown ? 'ready' : 'loading'}
           onChange={(text, document) => {
             form.setValue('prompt', text, { shouldDirty: true, shouldValidate: true })
@@ -171,6 +222,10 @@ export function VideoInspector({ draft, projectId, saved, saving, externalChange
               // 混贴文字在同一事件内更新表单，不能依赖上一帧的 isDirty。
               await onSave(normalizedDraft(videoDraftSchema.parse(form.getValues())))
             }))
+          }} onReplaceLocalVideo={(reference) => {
+            importReferences(async () => {
+              if (await references.replaceLocalVideo(reference)) onNotice(`已替换 ${reference.label}`)
+            })
           }} onReplace={(reference) => {
             if (externalChanges || importing || generation.pending) { referenceError('请先结束当前操作或载入最新草稿'); return }
             setReplacement(reference); setPicker(true)
@@ -186,17 +241,7 @@ export function VideoInspector({ draft, projectId, saved, saving, externalChange
           <div className="pane-toolbar"><h3>片段参数</h3><Button variant="ghost" size="icon" title="关闭片段参数" aria-label="关闭片段参数" onClick={() => setParametersOpen(false)}><FontAwesomeIcon icon={faXmark} /></Button></div>
           {/* 浮窗通过 Portal 渲染，需显式保留提交中的禁用保护。 */}
           <fieldset className="parameter-section" disabled={saving || generation.pending}>
-          <div className="parameter-field"><label htmlFor="generation-target">生成来源</label>
-            <Select value={generationTargetValue} disabled={saving || generation.pending || sources.isPending || sources.isError} onValueChange={(value) => {
-              const [, sourceId, workflowId] = value.split(':')
-              form.setValue('generationTarget', value === 'auto' ? undefined : value.startsWith('comfyui:') && sourceId && workflowId ? { kind: 'comfyui', sourceId, workflowId } : value.startsWith('rh:') ? { kind: 'rh', workflowConfigId: value.slice(3) } : { kind: 'rh' }, { shouldDirty: true, shouldValidate: true })
-            }}><SelectTrigger id="generation-target"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="auto">自动路由（按规则，默认 RH）</SelectItem><SelectItem value="rh">仅 RH · 自动选择账号</SelectItem>
-              {(workflows.data ?? []).filter((item) => item.provider !== 'comfyui' && item.enabled && (item.kind ?? 'video') === 'video' && item.accountId).map((item) => <SelectItem key={item.id} value={`rh:${item.id}`}>RH · {item.name}</SelectItem>)}
-              {localVideoTargets.map(({ source, workflow }) => <SelectItem key={workflow.id} value={`comfyui:${source.id}:${workflow.id}`}>ComfyUI · {source.name} / {workflow.name}</SelectItem>)}
-              {generationTargetValue.startsWith('comfyui:') && !localVideoTargets.some(({ source, workflow }) => `comfyui:${source.id}:${workflow.id}` === generationTargetValue) && <SelectItem value={generationTargetValue}>原 ComfyUI 工作流不可用</SelectItem>}
-            </SelectContent></Select>
-            {sources.error && <p className="field-error">生成来源载入失败，请重新打开设置后核对</p>}
-          </div>
+          <LegacyWorkflowSettings form={form} disabled={saving || generation.pending} />
           <div className="settings-grid">
             <label htmlFor="video-duration">时长<Input id="video-duration" type="number" min={2} max={15} step={0.1} {...form.register('duration', { valueAsNumber: true })} /><span className="unit">秒</span></label>
             <div className="parameter-field"><label htmlFor="video-aspect-ratio">画面比例</label>
@@ -208,9 +253,6 @@ export function VideoInspector({ draft, projectId, saved, saving, externalChange
                 <SelectTrigger id="video-resolution"><SelectValue /></SelectTrigger><SelectContent>{['480P', '720P', '1080P'].map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent>
               </Select></div>
           </div>
-          {(supportsCombat || form.watch('combatEnabled')) && <label className="check-field"><Checkbox checked={form.watch('combatEnabled') ?? false}
-            disabled={!supportsCombat && !form.watch('combatEnabled') || saving || generation.pending}
-            onCheckedChange={(checked) => form.setValue('combatEnabled', checked === true, { shouldDirty: true })} />武打增强（加速工作流）</label>}
           {form.formState.errors.duration && <p className="field-error">时长须为 2–15 秒，最多一位小数</p>}
           <div className="parameter-field"><label htmlFor="video-shot-continuity">当前镜头</label>
             <Select value={form.watch('shotContinuity') ?? 'independent'} disabled={saving || generation.pending} onValueChange={(value) => form.setValue('shotContinuity', videoDraftSchema.shape.shotContinuity.parse(value), { shouldDirty: true, shouldValidate: true })}>

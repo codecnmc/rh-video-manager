@@ -2,7 +2,8 @@ import { confirmAction, confirmChoice } from '@/components/ui/confirmation'
 import { useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { desktop, unwrap } from '@/shared/lib/desktop'
-import { videoDraftSchema, type VideoDraft } from '@contracts/video'
+import { directorInputSchema, directorWorkflows, videoDraftSchema, type VideoDraft } from '@contracts/video'
+import { directorPrompts, plannedVideoSeconds } from '../../../../shared/director-plan'
 import { h3PromptSchema } from '@contracts/h3'
 import { continuousShotInputSchema } from '@contracts/continuity'
 import type { PreviewSnapshot } from '@contracts/preview'
@@ -16,15 +17,27 @@ export function useGeneration(projectId: string, draftId: string, onNotice: (mes
 
   async function submit(draft: VideoDraft, save: (draft: VideoDraft) => Promise<void>) {
     if (submitting.current) return
-    const structure = h3PromptSchema.safeParse(draft.prompt)
-    if (!structure.success) { onNotice(structure.error.issues[0]?.message ?? '全能参考结构不完整'); return }
+    const director = draft.director
+    const prompts = directorPrompts(draft)
+    for (const [index, text] of prompts.entries()) {
+      const check = h3PromptSchema.safeParse(text)
+      if (!check.success) {
+        const label = prompts.length > 1 ? String.fromCharCode(65 + index) + ' 段 · ' : ''
+        onNotice(label + (check.error.issues[0]?.message ?? '提示词结构不完整'))
+        return
+      }
+    }
     submitting.current = true
     setPending(true)
     try {
       const references = unwrap(await desktop().listReferences(draftId))
+      if (director) {
+        const check = directorInputSchema.safeParse({ director, prompt: draft.prompt, references })
+        if (!check.success) throw new Error(check.error.issues[0]?.message ?? '请核对原片')
+      }
       const continuity = continuousShotInputSchema.safeParse({ ...draft, references })
       if (!continuity.success) throw new Error(continuity.error.issues[0]?.message ?? '连续镜头引用不完整')
-      const missing = [...draft.prompt.matchAll(/<(Picture|Video|Audio) [1-9]\d*>/g)]
+      const missing = [...prompts.join('\n').matchAll(/<(Picture|Video|Audio) [1-9]\d*>/g)]
         .find((match) => !references.some((reference) => reference.label === match[0]))
       if (missing) throw new Error(`未绑定素材：${missing[0]}`)
       const tasks = unwrap(await desktop().listPreviews())
@@ -35,10 +48,21 @@ export function useGeneration(projectId: string, draftId: string, onNotice: (mes
       const replacementNotice = unfinished.length
         ? `该草稿有 ${unfinished.length} 笔旧任务尚未确认结束，是否仍要重新生成？\n${unfinished.map((task) => `远端任务 ${task.taskId}：${task.cancelState === 'requested' ? '已请求取消，终态待核对' : '未确认结束'}`).join('\n')}\n本次会创建新任务并切换当前预览，保留旧任务和采样，不会再次取消旧任务或把它标记为已取消。若旧任务仍在运行，可能重复计费；不保证退款。\n\n`
         : ''
-      const route = unwrap(await desktop().resolveGenerationTarget({ resolution: draft.resolution, ...(draft.generationTarget ? { target: draft.generationTarget } : {}) }))
+      const route = unwrap(await desktop().resolveGenerationTarget({ resolution: draft.resolution,
+        ...(director ? { directorMode: director.mode } : draft.generationTarget ? { target: draft.generationTarget } : {}) }))
+      if (director) {
+        void client.invalidateQueries({ queryKey: ['workflows'] })
+        if (route.target.kind !== 'rh' || !route.target.workflowConfigId || !route.confirmedAccountId) {
+          throw new Error('导演台未匹配到可用的 RunningHub 工作流，请检查账号池')
+        }
+      }
       const local = route.target.kind === 'comfyui'
-      const details = `${draft.duration} 秒 · ${draft.aspectRatio} · ${draft.resolution}`
-      const rhNotice = '参考素材将上传到 RunningHub，运行会消耗所选账号额度，具体费用以平台结算为准。并发满时按本次内容在本地排队，有空位后自动上传并付费提交。可在任务队列暂停或取消。'
+      const extension = director && director.mode !== 'motion' && directorWorkflows[director.mode].videos
+      const pass = director
+        ? (director.secondPass === false ? ' · 一采成片' : ' · 二采精修') +
+          (director.autoStop === true ? ' · 归档后自动终止' : '') : ''
+      const details = (prompts.length > 1 ? prompts.length + ' 段从头连续生成 · ' : '') + `${extension ? '目标新增约 ' : ''}${plannedVideoSeconds(draft)} 秒 · ${draft.aspectRatio} · ${draft.resolution}${pass}`
+      const rhNotice = '参考素材将上传到 RunningHub，运行会消耗本次账号的额度，具体费用以平台结算为准。并发满时按本次内容在本地排队，有空位后自动上传并付费提交。可在任务队列暂停或取消。'
       let target = route.target
       if (route.comfyBusy === true) {
         const choice = await confirmChoice(`${replacementNotice}${route.name} 正在运行任务。\n${details}\n本次可以加入 ComfyUI 队列，也可以提交到 RunningHub。选择 RunningHub 时会自动匹配启用账号及其默认工作流。\n${rhNotice}`, {
@@ -59,7 +83,9 @@ export function useGeneration(projectId: string, draftId: string, onNotice: (mes
       if (!request.current || !tasks.some((task) => task.id === request.current?.id)) request.current = { id: request.current?.id ?? crypto.randomUUID(),
         ...(unfinished.length ? { replacement: { taskIds: unfinished.map((task) => task.id), confirmed: true } } : {}) }
       const task = unwrap(await desktop().scheduleGeneration({ requestId: request.current.id, projectId, draftId,
-        expectedRevision: workspace.revision, target, ...(target.kind === 'rh' ? { queueWhenBusy: true as const } : {}), routingRevision: route.revision, confirmed: true, replacement: request.current.replacement }))
+        expectedRevision: workspace.revision, target, ...(director ? { confirmedAccountId: route.confirmedAccountId } : {}),
+        ...(target.kind === 'rh' ? { queueWhenBusy: true as const } : {}), routingRevision: route.revision,
+        confirmed: true, replacement: request.current.replacement }))
       client.setQueryData<PreviewSnapshot[]>(['previews'], (previous = []) => [task, ...previous.filter((item) => item.id !== task.id)])
       onSubmitted(task.id)
       if (task.localQueue || task.taskId || task.remoteStatus === 'failed') request.current = null

@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { SelectOption } from '@/components/ui/select-field'
 import { SelectField } from '@/components/ui/select-field'
 import { Input } from '@/components/ui/input'
@@ -41,6 +42,7 @@ interface PromptEditorProps {
   onPasteImages: (files: File[]) => void
   onRemove: (reference: DraftReference) => void
   onReplace?: (reference: DraftReference) => void
+  onReplaceLocalVideo?: (reference: DraftReference) => void
   onReveal: (id: string) => void
   onCheckStructure: () => void
   onOpenVoices: () => void
@@ -48,7 +50,7 @@ interface PromptEditorProps {
   referenceStatus: 'loading' | 'ready' | 'error'
 }
 
-export function PromptEditor({ text, document, duration, disabled, references, busy, onChange, onImport, onPasteImages, onDropFiles, onRemove, onReplace, onReveal, onCheckStructure, onOpenLibrary, onOpenVoices, referenceStatus }: PromptEditorProps) {
+export function PromptEditor({ text, document, duration, disabled, references, busy, onChange, onImport, onPasteImages, onDropFiles, onRemove, onReplace, onReplaceLocalVideo, onReveal, onCheckStructure, onOpenLibrary, onOpenVoices, referenceStatus }: PromptEditorProps) {
   const [expanded, setExpanded] = useState(false)
   const [tool, setTool] = useState<'time' | 'dialogue' | null>(null)
   const [time, setTime] = useState('')
@@ -123,29 +125,13 @@ export function PromptEditor({ text, document, duration, disabled, references, b
         </SelectField>
       </div></div>
       <div className="reference-counts"><span>图片 {referenceStatus === 'ready' ? counts('image') : '—'}/9</span><span>视频 {referenceStatus === 'ready' ? counts('video') : '—'}/3</span><span>音频 {referenceStatus === 'ready' ? counts('audio') : '—'}/3</span></div>
-      {references.length > 0 ? <div className="prompt-reference-list">{references.map((reference) => <ContextMenu key={reference.id}>
-        <ContextMenuTrigger asChild><div className="reference-item" tabIndex={0} role="group" aria-label={`${reference.label} ${reference.name}`} draggable={!disabled && !busy} onDragStart={(event) => {
-          if (disabled || busy) { event.preventDefault(); return }
-          event.dataTransfer.setData('application/x-workbench-reference', reference.label)
-          event.dataTransfer.effectAllowed = 'copy'
-        }} onKeyDown={(event) => {
-          if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
-          event.preventDefault()
-          const bounds = event.currentTarget.getBoundingClientRect()
-          event.currentTarget.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: bounds.left + bounds.width / 2, clientY: bounds.top + bounds.height / 2 }))
-        }}>
+      {references.length > 0 ? <div className="prompt-reference-list">{references.map((reference) => <ReferenceMenu key={reference.id}
+        reference={reference} disabled={disabled} busy={busy} insertReference={insertReference}
+        onReplace={onReplace} onReplaceLocalVideo={onReplaceLocalVideo} onReveal={onReveal} onRemove={onRemove}>
         {reference.kind === 'image' ? <AssetImagePreview assetId={reference.assetId} name={reference.name} label={reference.label} />
           : <div className="reference-media-type"><FontAwesomeIcon icon={reference.kind === 'video' ? faFilm : faMicrophone} /><span>{reference.kind === 'video' ? '视频参考' : '音频参考'}</span></div>}
         <div className="reference-label" title={`${reference.name} · 拖入提示词可插入引用；右键可替换、引用或解除关联`}><strong>{reference.label}</strong><span>{reference.name}</span></div>
-        </div></ContextMenuTrigger>
-        <ContextMenuContent>
-          {onReplace && <ContextMenuItem disabled={disabled || busy} onSelect={() => onReplace(reference)}><FontAwesomeIcon icon={faArrowsLeftRight} />替换素材，保留 {reference.label}</ContextMenuItem>}
-          <ContextMenuItem disabled={disabled} onSelect={() => { insertReference(reference.label) }}><FontAwesomeIcon icon={faPaperclip} />插入引用 {reference.label}</ContextMenuItem>
-          <ContextMenuItem onSelect={() => onReveal(reference.id)}><FontAwesomeIcon icon={faFolderOpen} />在文件夹中显示</ContextMenuItem>
-          <ContextMenuSeparator />
-          <ContextMenuItem disabled={disabled || busy} onSelect={() => onRemove(reference)}><FontAwesomeIcon icon={faXmark} />解除素材关联</ContextMenuItem>
-        </ContextMenuContent>
-      </ContextMenu>)}</div> : <div className="reference-empty" role="status">{referenceStatus === 'loading' ? '正在读取参考素材' : referenceStatus === 'error' ? '参考素材读取失败' : '暂无参考素材'}</div>}
+      </ReferenceMenu>)}</div> : <div className="reference-empty" role="status">{referenceStatus === 'loading' ? '正在读取参考素材' : referenceStatus === 'error' ? '参考素材读取失败' : '暂无参考素材'}</div>}
     </section>
     <div className="prompt-toolbar" role="toolbar" aria-label="提示词工具栏">
       <Button variant="ghost" size="icon" title="撤销" aria-label="撤销" disabled={disabled || !editor?.can().undo()} onClick={() => editor?.chain().focus().undo().run()}><FontAwesomeIcon icon={faRotateLeft} /></Button>
@@ -196,4 +182,41 @@ export function PromptEditor({ text, document, duration, disabled, references, b
         <label className="field-label" htmlFor="prompt-speech">对白原文</label><Textarea id="prompt-speech" required value={speech} onChange={(event) => setSpeech(event.target.value)} /></>}
       <div className="dialog-actions"><Button variant="outline" onClick={() => setTool(null)}>取消</Button><Button type="submit">插入</Button></div></form></Dialog>}
   </div>
+}
+
+type ReferenceMenuProps = Pick<PromptEditorProps, 'disabled' | 'busy' | 'onReplace' | 'onReplaceLocalVideo' | 'onReveal' | 'onRemove'> & {
+  reference: DraftReference
+  insertReference: (label: string) => void
+  children: ReactNode
+  className?: string
+  plainTextDrag?: boolean
+}
+
+export function ReferenceMenu({ reference, disabled, busy, onReplace, onReplaceLocalVideo, onReveal, onRemove,
+  insertReference, children, className = 'reference-item', plainTextDrag }: ReferenceMenuProps) {
+  return <ContextMenu>
+    <ContextMenuTrigger asChild><div className={className} tabIndex={0} role="group" aria-label={`${reference.label} ${reference.name}`} draggable={!disabled && !busy} onDragStart={(event) => {
+      if (disabled || busy) { event.preventDefault(); return }
+      event.dataTransfer.setData('application/x-workbench-reference', reference.label)
+      if (plainTextDrag) event.dataTransfer.setData('text/plain', reference.label)
+      event.dataTransfer.effectAllowed = 'copy'
+    }} onKeyDown={(event) => {
+      if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
+      event.preventDefault()
+      const bounds = event.currentTarget.getBoundingClientRect()
+      event.currentTarget.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: bounds.left + bounds.width / 2, clientY: bounds.top + bounds.height / 2 }))
+    }}>
+      {children}
+    </div></ContextMenuTrigger>
+    <ContextMenuContent>
+      {reference.kind === 'video' && onReplaceLocalVideo && <ContextMenuItem disabled={disabled || busy} onSelect={() => onReplaceLocalVideo(reference)}>
+        <FontAwesomeIcon icon={faFolderOpen} />从本地替换视频
+      </ContextMenuItem>}
+      {onReplace && <ContextMenuItem disabled={disabled || busy} onSelect={() => onReplace(reference)}><FontAwesomeIcon icon={faArrowsLeftRight} />{reference.kind === 'video' ? '从素材库替换' : '替换素材'}，保留 {reference.label}</ContextMenuItem>}
+      <ContextMenuItem disabled={disabled} onSelect={() => { insertReference(reference.label) }}><FontAwesomeIcon icon={faPaperclip} />插入引用 {reference.label}</ContextMenuItem>
+      <ContextMenuItem onSelect={() => onReveal(reference.id)}><FontAwesomeIcon icon={faFolderOpen} />在文件夹中显示</ContextMenuItem>
+      <ContextMenuSeparator />
+      <ContextMenuItem disabled={disabled || busy} onSelect={() => onRemove(reference)}><FontAwesomeIcon icon={faXmark} />解除素材关联</ContextMenuItem>
+    </ContextMenuContent>
+  </ContextMenu>
 }

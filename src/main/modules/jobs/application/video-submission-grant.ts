@@ -1,3 +1,5 @@
+import { motionFramePlan } from '../../../../shared/director-plan'
+import { directorWorkflowIds, directorWorkflows } from '../../../../shared/contracts/video'
 import { videoSubmissionLimitSchema, type McpVideoBatch } from '../../../../shared/contracts/mcp-video'
 import type { SubmitGeneration } from '../../../../shared/contracts/generation'
 import type { GenerationContext, GenerationRecord } from '../ports/generation'
@@ -35,14 +37,22 @@ export class VideoSubmissionGrant {
   }
 
   options() {
-    return { ...this.status(), routes: this.routes.map(({ id, provider, name }) => ({ workflowConfigId: id, provider, name })) }
+    return { ...this.status(), routes: this.routes.map(({ id, provider, name, workflowId }) => ({ workflowConfigId: id, provider, name, workflowId })) }
   }
 
   lookup(projectId: string, requestId: string) {
     const job = this.find(requestId)
     if (!job?.videoAudit || job.preview.projectId !== projectId) return { requestId, error: '未查到该项目的 MCP 视频任务' }
     const { draftId, provider, workflowConfigId, taskId, remoteStatus, localQueue, cancelState } = job.preview
-    return { requestId, draftId, provider, workflowConfigId, taskId, phase: job.phase, remoteStatus, localQueue, cancelState }
+    const director = job.draft.director
+    const outputs = [job.preview.draft, ...(job.preview.resultVideos ?? []), job.preview.final]
+    return { requestId, draftId, provider, workflowConfigId, taskId, phase: job.phase, remoteStatus, localQueue, cancelState,
+      ...(director ? { mode: director.mode, seconds: job.draft.duration, sampling: Boolean(job.preview.sampling),
+        ...(director.mode === 'motion' ? {
+          motionFrames: director.motionFrames ?? motionFramePlan(Math.round(job.draft.duration * 24)),
+          motionStart: director.motionStart ?? 0, poseEnabled: director.poseEnabled, motionWidth: director.motionWidth
+        } : {}),
+        outputs: [...new Set(outputs.flatMap((media) => media?.outputLabel ? [media.outputLabel] : []))] } : {}) }
   }
 
   submit(batch: McpVideoBatch, authorize: (assetIds: string[]) => void) {
@@ -78,11 +88,13 @@ export class VideoSubmissionGrant {
     if (this.remaining === 0) return { requestId, draftId, error: '本次视频提交额度已用完' }
     const draft = await this.context.draft(projectId, draftId, expectedRevision)
     authorize([])
-    // 未指定时按分辨率规则重新解析，避免草稿上次手选的来源覆盖本次自动路由。
-    const auto = provider === 'auto' && !workflowConfigId ? this.context.resolveTarget?.(draft.resolution) : undefined
+    // 导演台只从本次预授权的同一线上 ID 中分配账号，绕开普通视频的分辨率路由。
+    const auto = !draft.director && provider === 'auto' && !workflowConfigId ? this.context.resolveTarget?.(draft.resolution) : undefined
     const selectedId = workflowConfigId ?? (auto?.kind === 'comfyui' ? auto.workflowId : auto?.workflowConfigId)
     const kind = auto?.kind ?? provider
     const candidates = this.routes.filter((route) => (!selectedId || route.id === selectedId) &&
+      (draft.director ? route.provider === 'rh' && route.workflowId === directorWorkflows[draft.director.mode].workflowId
+        : !directorWorkflowIds.includes(route.workflowId)) &&
       (kind === 'auto' || kind === route.provider) && (auto?.kind !== 'comfyui' || route.accountId === auto.sourceId))
     if (!candidates.length) return { requestId, draftId, error: '指定来源或自动路由未命中授权工作流' }
     const loads = candidates.length > 1 ? this.loads() : new Map<string, number>()

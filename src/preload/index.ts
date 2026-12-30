@@ -128,6 +128,8 @@ const api: DesktopApi = {
   consumptionLedger: (filter) => ipcRenderer.invoke('generation:consumption-ledger', filter),
   refreshTaskConsumption: (id) => ipcRenderer.invoke('generation:refresh-consumption', { id }),
   taskOutputAction: (id, index, action) => ipcRenderer.invoke('preview:output-action', { id, index, action }),
+  readTaskDiagnostics: (id) => ipcRenderer.invoke('preview:read-diagnostics', { id }),
+  recheckWorkflow: (id) => ipcRenderer.invoke('preview:recheck-workflow', { id }),
   exportTaskDiagnostics: (id) => ipcRenderer.invoke('preview:export-diagnostics', { id }),
   retryFinalArchive: (id) => ipcRenderer.invoke('generation:retry-final-archive', { id }),
   releaseGenerationReservation: (id, expectedTaskId, confirmed) => ipcRenderer.invoke('generation:release-reservation', { id, expectedTaskId, confirmed }),
@@ -197,6 +199,7 @@ const api: DesktopApi = {
   pasteReferenceImages: (draftId, images) => ipcRenderer.invoke('references:paste-images', { draftId, images }),
   attachReference: (draftId, assetId) => ipcRenderer.invoke('references:attach', { draftId, assetId }),
   replaceDraftReference: (input) => ipcRenderer.invoke('references:replace', input),
+  replaceLocalVideo: (input) => ipcRenderer.invoke('references:replace-local-video', input),
   removeReference: (id) => ipcRenderer.invoke('references:remove', { id }),
   revealReference: (id) => ipcRenderer.invoke('references:reveal', { id }),
   windowAction: (action) => ipcRenderer.invoke('window:action', { action }),
@@ -206,6 +209,8 @@ const api: DesktopApi = {
     ipcRenderer.on('window:state', handler)
     return () => ipcRenderer.removeListener('window:state', handler)
   },
+  directorUnlocked: () => ipcRenderer.invoke('director:unlocked'),
+  unlockDirector: (password) => ipcRenderer.invoke('director:unlock', password),
   loadWorkspace: () => ipcRenderer.invoke('workspace:load'),
   saveWorkspace: (input) => ipcRenderer.invoke('workspace:save', input),
   deleteWorkspaceEntity: (input) => ipcRenderer.invoke('workspace:delete', input),

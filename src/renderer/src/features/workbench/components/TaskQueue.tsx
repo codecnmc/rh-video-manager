@@ -1,3 +1,4 @@
+import { TaskDiagnosticsDialog } from './TaskDiagnosticsDialog'
 import { SelectOption } from '@/components/ui/select-field'
 import { confirmAction } from '@/components/ui/confirmation'
 import { SelectField } from '@/components/ui/select-field'
@@ -83,12 +84,8 @@ export function TaskQueue({ tasks, projects, actions, loading, error, onReload, 
     } catch (error) { onNotice(error instanceof Error ? error.message : '结果获取失败') }
     finally { setPending(null) }
   }
-  async function exportDiagnostics(id: string) {
-    setPending(id)
-    try { if (unwrap(await desktop().exportTaskDiagnostics(id))) onNotice('任务诊断日志已导出') }
-    catch (error) { onNotice(error instanceof Error ? error.message : '日志导出失败') }
-    finally { setPending(null) }
-  }
+  const [diagnosticId, setDiagnosticId] = useState<string | null>(null)
+  const diagnosticTask = tasks.find(task => task.id === diagnosticId)
   async function releaseReservation(task: PreviewSnapshot) {
     if (!await confirmAction(`手动解除任务 ${task.taskId} 的本地占位？\n请先在 RunningHub 核对原任务。此操作不取消远端任务，不代表已终止或退款；若原任务仍在运行，再次提交可能重复计费。\n原任务与监听会保留，平台实际容量仍会检查。`)) return
     setPending(task.id)
@@ -99,6 +96,7 @@ export function TaskQueue({ tasks, projects, actions, loading, error, onReload, 
     finally { setPending(null) }
   }
   return <section className="task-queue-panel" aria-label="任务队列" aria-busy={loading}>
+    {diagnosticTask && <TaskDiagnosticsDialog task={diagnosticTask} onClose={() => setDiagnosticId(null)} />}
     <div className="queue-heading"><h2>任务队列</h2><div className="queue-heading-actions">
       <Button variant="ghost" size="icon" title="刷新本地任务列表" aria-label="刷新本地任务列表" disabled={loading} onClick={onReload}><FontAwesomeIcon icon={faRotateRight} spin={loading} /></Button>{actions}</div>
     </div>
@@ -140,7 +138,7 @@ export function TaskQueue({ tasks, projects, actions, loading, error, onReload, 
             </> : <>
             {canResolveTask(task) && <Button variant="ghost" size="icon" title="人工确认远端已取消" aria-label="人工确认远端已取消" disabled={actionBusy} onClick={() => void batch.run([task], 'confirm')}><FontAwesomeIcon icon={faCheck} /></Button>}
             {terminal && queueStatus(task) !== 'cancelled' && task.taskId && <Button variant="ghost" size="icon" title="重新获取平台结果，不重新生成" aria-label="重新获取平台结果，不重新生成" disabled={pending !== null || task.connection === 'connecting'} onClick={() => void refreshResults(task)}><FontAwesomeIcon icon={faRotateRight} spin={pending === task.id} /></Button>}
-            <Button variant="ghost" size="icon" title="导出任务诊断日志" aria-label="导出任务诊断日志" disabled={pending !== null} onClick={() => void exportDiagnostics(task.id)}><FontAwesomeIcon icon={faFileLines} /></Button>
+            <Button variant="ghost" size="icon" title="查看任务诊断日志" aria-label="查看任务诊断日志" disabled={pending !== null} onClick={() => setDiagnosticId(task.id)}><FontAwesomeIcon icon={faFileLines} /></Button>
             {canResolveTask(task) && !task.localReservationReleasedAt &&
               <Button variant="ghost" size="icon" title="手动解除本地占位" aria-label="手动解除本地占位" disabled={pending !== null} onClick={() => void releaseReservation(task)}><FontAwesomeIcon icon={faUnlock} /></Button>}
             <Button variant="ghost" size="icon" title="取消远端任务" aria-label="取消远端任务" disabled={!task.taskId || terminal || pending !== null || task.cancelState === 'requested' || task.cancelState === 'requesting'} onClick={() => void cancel(task)}><FontAwesomeIcon icon={faStop} /></Button>

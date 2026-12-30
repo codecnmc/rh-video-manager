@@ -6,7 +6,7 @@ import type { ConsumptionFilter, ConsumptionLedger } from './consumption'
 import type { CopyVideoDraft, DeleteWorkspaceEntity, SaveWorkspace, Workspace } from './workspace'
 import type { AccountPool, SaveAccount } from './accounts'
 import type { SaveWorkflow, SaveWorkflowApplication, Workflow } from './workflows'
-import type { ReferenceKind, DraftReference, PastedImage, ReplaceDraftReference } from './references'
+import type { ReferenceKind, DraftReference, PastedImage, ReplaceDraftReference, ReplaceLocalVideo } from './references'
 import type { Asset, AssetCategory, AssetFilter, ImportAssets, AutoImportAssets, SavePromptAsset, SaveCategory, UpdateAsset, PasteAssets, MoveAssets } from './assets'
 import type { AssetMcpStatus, AssetMcpPreferences, StartAssetMcp } from './mcp'
 import type { InstalledExtension, SaveExtensionSettings, SaveExtensionSecret, SpeechVoice, SpeechCapability, ExtensionContextCommand, ExtensionProposal, ExtensionPageRequest } from './extensions'
@@ -27,7 +27,7 @@ export interface DesktopApi {
   chooseInitialDataDirectory(): Promise<Result<string | null>>
   cancelInitialDataDirectory(): Promise<Result<void>>
   completeInitialization(input: { sidebarModules: import('./settings').SidebarModule[] }): Promise<Result<void>>
-  resolveGenerationTarget(input: { resolution: '480P' | '720P' | '1080P'; target?: import('./generation-sources').GenerationTarget }): Promise<Result<{ target: import('./generation-sources').GenerationTarget; name: string; revision: number; comfyBusy?: boolean | null }>>
+  resolveGenerationTarget(input: { resolution: '480P' | '720P' | '1080P'; directorMode?: import('./video').DirectorMode; target?: import('./generation-sources').GenerationTarget }): Promise<Result<{ target: import('./generation-sources').GenerationTarget; name: string; confirmedAccountId?: string; revision: number; comfyBusy?: boolean | null }>>
   generationSources(): Promise<Result<import('./generation-sources').RoutingSettings>>
   saveGenerationSources(input: import('./generation-sources').RoutingSettings): Promise<Result<import('./generation-sources').RoutingSettings>>
   testComfySource(input: { address: string }): Promise<Result<import('./generation-sources').ComfyConnectionResult>>
@@ -113,6 +113,8 @@ export interface DesktopApi {
   consumptionLedger(filter: ConsumptionFilter): Promise<Result<ConsumptionLedger>>
   refreshTaskConsumption(id: string): Promise<Result<void>>
   taskOutputAction(id: string, index: number, action: 'copy' | 'download'): Promise<Result<boolean>>
+  readTaskDiagnostics(id: string): Promise<Result<string>>
+  recheckWorkflow(id: string): Promise<Result<void>>
   exportTaskDiagnostics(id: string): Promise<Result<boolean>>
   retryFinalArchive(id: string): Promise<Result<void>>
   releaseGenerationReservation(id: string, expectedTaskId: string, confirmed: true): Promise<Result<PreviewSnapshot>>
@@ -173,11 +175,14 @@ export interface DesktopApi {
   pasteReferenceImages(draftId: string, images: PastedImage[]): Promise<Result<DraftReference[]>>
   attachReference(draftId: string, assetId: string): Promise<Result<DraftReference[]>>
   replaceDraftReference(input: ReplaceDraftReference): Promise<Result<DraftReference[]>>
+  replaceLocalVideo(input: ReplaceLocalVideo): Promise<Result<DraftReference[] | null>>
   removeReference(id: string): Promise<Result<void>>
   revealReference(id: string): Promise<Result<void>>
   windowAction(action: 'minimize' | 'maximize' | 'close'): Promise<Result<boolean>>
   windowMaximized(): Promise<Result<boolean>>
   onWindowState(listener: (maximized: boolean) => void): () => void
+  directorUnlocked(): Promise<Result<boolean>>
+  unlockDirector(password: string): Promise<Result<boolean>>
   loadWorkspace(): Promise<Result<Workspace>>
   saveWorkspace(input: SaveWorkspace): Promise<Result<Workspace>>
   deleteWorkspaceEntity(input: DeleteWorkspaceEntity): Promise<Result<Workspace>>

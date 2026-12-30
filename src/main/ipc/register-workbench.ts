@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { writeFile, readFile, stat } from 'node:fs/promises'
 import { generationTargetSchema } from '../../shared/contracts/generation-sources'
+import { directorModeSchema, directorWorkflows } from '../../shared/contracts/video'
 import type { GenerationSourcesService } from '../modules/generation-sources'
 import { z } from 'zod'
 import { downloadPreviewSchema, previewActionSchema, refreshGenerationResultsSchema, taskOutputActionSchema, releaseReservationSchema } from '../../shared/contracts/preview'
@@ -21,7 +22,7 @@ import { downloadPreview, exportManagedVideo } from '../infrastructure/files/dow
 import { generatedVideoName } from '../../shared/media-naming'
 import { entityIdSchema, saveAccountSchema } from '../../shared/contracts/accounts'
 import { inspectWorkflowSchema, saveWorkflowSchema, workflowTemplateSchema } from '../../shared/contracts/workflows'
-import { importReferencesSchema, draftReferencesSchema, pasteReferenceImagesSchema, replaceDraftReferenceSchema } from '../../shared/contracts/references'
+import { importReferencesSchema, draftReferencesSchema, pasteReferenceImagesSchema, replaceDraftReferenceSchema, replaceLocalVideoSchema } from '../../shared/contracts/references'
 import { attachAssetSchema } from '../../shared/contracts/assets'
 import type { AccountService } from '../modules/accounts'
 import type { WorkflowService } from '../modules/workflows'
@@ -56,7 +57,7 @@ export function registerWorkbench(workspace: WorkspaceService, previews: Preview
   extensions: ExtensionService, production: ProductionService, generation: GenerationService,
   prepareDownload: (media: PreviewMedia) => PreviewMedia = (media) => media,
   readTaskDiagnostics: (task: PreviewSnapshot) => string = () => { throw new Error('任务日志尚未配置') },
-  personalLibrary?: { library: ScriptLibraryService; settings: SettingsService; pages: ExtensionPageService; assembly?: AssemblyService; assemblyExport?: AssemblyExportService; assemblyRenderer?: (ffmpeg: string, ffprobe: string) => AssemblyRenderer;
+  personalLibrary?: { directorAccess?: { unlocked(): boolean; unlock(password: string): boolean }; library: ScriptLibraryService; settings: SettingsService; pages: ExtensionPageService; assembly?: AssemblyService; assemblyExport?: AssemblyExportService; assemblyRenderer?: (ffmpeg: string, ffprobe: string) => AssemblyRenderer;
     initialization?: InitializationService; sources?: GenerationSourcesService; runs?: WorkflowRunService; voices?: VoiceService; mediaEngine?: MediaEngine; migration?: MigrationService; skills?: BuiltinSkillService; images?: ImageGenerationService; assemblyWindows?: AssemblyWindowHost; workbenchWindows?: WorkbenchWindowHost; closePrompts?: WindowClosePromptHost }): void {
   const handle = <T>(channel: string, action: (input: unknown, window: BrowserWindow) => Promise<T>) => {
     ipcMain.handle(channel, async (event, input: unknown): Promise<Result<T>> => {
@@ -83,9 +84,22 @@ export function registerWorkbench(workspace: WorkspaceService, previews: Preview
   if (personalLibrary?.sources) {
     const sources = personalLibrary.sources
     handle('generation-sources:resolve', async (input) => {
-      const parsed = z.object({ resolution: z.enum(['480P', '720P', '1080P']), target: generationTargetSchema.optional() }).parse(input)
+      const parsed = z.object({ resolution: z.enum(['480P', '720P', '1080P']), target: generationTargetSchema.optional(),
+        directorMode: directorModeSchema.optional() }).parse(input)
+      if (parsed.directorMode) {
+        const route = await workflows.resolveDirector(parsed.directorMode)
+        return { ...route, revision: sources.list().revision }
+      }
       const target = sources.resolve(parsed.resolution, parsed.target)
-      const name = target.kind === 'comfyui' ? `ComfyUI · ${sources.get(target.sourceId).name} · ${sources.videoWorkflow(target.sourceId, target.workflowId).workflow.name}` : target.workflowConfigId ? `RH · ${workflows.get(target.workflowConfigId).name}` : 'RH · 自动选择启用账号及其默认工作流'
+      let name = 'RH · 自动选择启用账号及其默认工作流'
+      if (target.kind === 'comfyui') {
+        name = `ComfyUI · ${sources.get(target.sourceId).name} · ${sources.videoWorkflow(target.sourceId, target.workflowId).workflow.name}`
+      } else if (target.workflowConfigId) {
+        const workflow = workflows.get(target.workflowConfigId)
+        const account = accounts.list().accounts.find((item) => item.id === workflow.accountId)
+        if (!account?.enabled) throw new Error('请选择启用的工作流所属账号')
+        name = `RH · ${account.name} · ${workflow.name}`
+      }
       const revision = sources.list().revision
       const comfyBusy = !parsed.target && target.kind === 'comfyui' ? await sources.hasRunningTasks(target.sourceId) : undefined
       return { target, name, revision, comfyBusy }
@@ -105,6 +119,11 @@ export function registerWorkbench(workspace: WorkspaceService, previews: Preview
   }
   if (personalLibrary?.runs) registerWorkflowRuns(handle, personalLibrary.runs, workflows, library)
   if (personalLibrary?.voices) registerVoices(handle, personalLibrary.voices)
+  const access = personalLibrary?.directorAccess
+  if (access) {
+    handle('director:unlocked', async () => access.unlocked())
+    handle('director:unlock', async (input) => access.unlock(z.string().min(1).max(128).parse(input)))
+  }
   handle('workspace:load', () => workspace.load())
   if (personalLibrary?.closePrompts) registerWindowClose(handle, personalLibrary.closePrompts)
   handle('generation:queue', async (input) => generation.controlQueue(queueCommandSchema.parse(input)))
@@ -229,24 +248,40 @@ export function registerWorkbench(workspace: WorkspaceService, previews: Preview
   })
   handle('references:import', async (input, window) => {
     const { draftId, kind } = importReferencesSchema.parse(input)
-    const { project } = await savedDraft(draftId)
+    const { project, draft } = await savedDraft(draftId)
+    const videoLimit = draft.director ? directorWorkflows[draft.director.mode].videos : 3
+    if (!videoLimit && kind === 'video') throw new Error('当前镜头只支持图片与音频参考')
     const selection = await dialog.showOpenDialog(window, { title: '添加参考素材', properties: ['openFile', 'multiSelections'],
       filters: [{ name: '参考素材', extensions: referenceExtensions[kind] }] })
     if (selection.canceled) return references.list(draftId)
+    if (kind === 'video' && references.list(draftId).filter((item) => item.kind === 'video').length + selection.filePaths.length > videoLimit) {
+      throw new Error(`当前镜头最多使用 ${videoLimit} 段原片`)
+    }
     references.capacity(draftId, kind, selection.filePaths.length)
     const imported = await library.import({ projectId: project.id, categoryId: null, tags: [], prompt: '', notes: '', kind }, selection.filePaths)
-    for (const asset of imported) references.attach(draftId, project.id, asset.id)
+    for (const asset of imported) references.attach(draftId, project.id, asset.id, videoLimit)
     return references.list(draftId)
   })
   handle('references:attach', async (input) => {
     const { draftId, assetId } = attachAssetSchema.parse(input)
-    const { project } = await savedDraft(draftId)
-    return references.attach(draftId, project.id, assetId)
+    const { project, draft } = await savedDraft(draftId)
+    return references.attach(draftId, project.id, assetId, draft.director ? directorWorkflows[draft.director.mode].videos : 3)
   })
   handle('references:replace', async (input) => {
     const parsed = replaceDraftReferenceSchema.parse(input)
     const { project } = await savedDraft(parsed.draftId)
     return references.replace(parsed, project.id)
+  })
+  handle('references:replace-local-video', async (input, window) => {
+    const parsed = replaceLocalVideoSchema.parse(input)
+    const selection = await dialog.showOpenDialog(window, {
+      title: '选择本地视频替换当前引用', properties: ['openFile'],
+      filters: [{ name: '视频', extensions: referenceExtensions.video }]
+    })
+    const [path] = selection.filePaths
+    if (selection.canceled || !path) return null
+    const { project } = await savedDraft(parsed.draftId)
+    return references.replaceLocalVideo(parsed, project.id, path)
   })
   handle('references:paste-images', async (input) => {
     const { draftId, images } = pasteReferenceImagesSchema.parse(input)
@@ -257,7 +292,11 @@ export function registerWorkbench(workspace: WorkspaceService, previews: Preview
     const { id } = entityIdSchema.parse(input)
     const reference = references.get(id)
     const { draft } = await savedDraft(reference.draftId)
-    if (draft.prompt.includes(reference.label)) throw new Error('请先移除提示词中的对应引用并保存，再解除素材关联')
+    if (draft.prompt.includes(reference.label) ||
+      draft.director?.mode === 'motion' && (draft.director.promptB?.includes(reference.label) || draft.director.promptC?.includes(reference.label)) ||
+      draft.director?.mode === 'long' && (draft.director.promptB.includes(reference.label) || draft.director.segments?.some((part) => part.prompt.includes(reference.label)))) {
+      throw new Error('请先移除提示词中的对应引用并保存，再解除素材关联')
+    }
     references.detach(id)
   })
   handle('references:reveal', async (input) => { references.reveal(entityIdSchema.parse(input).id) })
@@ -283,10 +322,17 @@ export function registerWorkbench(workspace: WorkspaceService, previews: Preview
   })
   handle('generation:release-reservation', async (input) => generation.releaseReservation(releaseReservationSchema.parse(input)))
   handle('generation:confirm-cancellation', async (input) => generation.confirmCancellation(releaseReservationSchema.parse(input)))
-  handle('preview:export-diagnostics', async (input, window) => {
+  function diagnosticTask(input: unknown) {
     const { id } = previewActionSchema.parse(input)
     const task = generation.list().find((item) => item.id === id)
     if (!task) throw new Error('任务记录不存在')
+    return task
+  }
+  handle('preview:read-diagnostics', async (input) => readTaskDiagnostics(diagnosticTask(input)))
+  handle('preview:recheck-workflow', (input) => generation.recheckWorkflow(previewActionSchema.parse(input).id))
+  handle('preview:export-diagnostics', async (input, window) => {
+    const task = diagnosticTask(input)
+    const id = task.id
     const content = readTaskDiagnostics(task)
     const selected = await dialog.showSaveDialog(window, { title: '导出任务诊断日志', defaultPath: `video-task-${task.taskId || id}.jsonl`,
       filters: [{ name: 'JSON Lines 日志', extensions: ['jsonl'] }] })

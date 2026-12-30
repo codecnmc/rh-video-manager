@@ -27,4 +27,5 @@ export type QueueCommand = z.infer<typeof queueCommandSchema>
 export type SubmitGeneration = z.infer<typeof submitGenerationSchema>
 
 export const scheduleGenerationSchema = submitGenerationSchema.omit({ workflowConfigId: true, expectedAccountId: true, expectedWorkflowId: true })
+  .extend({ confirmedAccountId: z.string().uuid().optional() })
 export type ScheduleGeneration = z.infer<typeof scheduleGenerationSchema>

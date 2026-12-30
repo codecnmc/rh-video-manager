@@ -5,8 +5,9 @@ import type { PreviewEvent, PreviewKind, PreviewMedia, PreviewSnapshot } from '.
 import type { PreviewSession, PreviewSessionOptions } from '../../modules/jobs'
 import { mergeTaskConsumption } from '../../modules/jobs'
 import { allowedMediaUrl, allowedSocketUrl, parseOutput, inspectSampling } from './preview-protocol'
-import { classifyWorkflowVideo, inspectWorkflowPreview, restoreWorkflowPreviewDefinition, type WorkflowPreviewDefinition } from './workflow-preview'
+import { resolveVideoOutput, outputLabel, inspectWorkflowPreview, restoreWorkflowPreviewDefinition, type WorkflowPreviewDefinition } from './workflow-preview'
 import { parseTaskConsumption } from './task-consumption'
+import { observeHandshake } from './socket-diagnostics'
 
 const eventSchema = z.object({ type: z.string(), data: z.record(z.string(), z.unknown()) })
 const querySchema = z.object({
@@ -25,6 +26,8 @@ export class RunningHubPreviewSession implements PreviewSession {
   private socket: WebSocket | null = null
   private timer: ReturnType<typeof setTimeout> | null = null
   private handshakeTimer: ReturnType<typeof setTimeout> | null = null
+  private releaseHandshake?: () => void
+  private lastSocketHash = ''
   private watchdogTimer: ReturnType<typeof setInterval> | null = null
   private watchBaseline = Date.now()
   private nextDecisionAt = this.watchBaseline + 180000
@@ -80,8 +83,21 @@ export class RunningHubPreviewSession implements PreviewSession {
     this.emit({ type: 'state', state })
   }
 
-  private media(kind: PreviewKind, media: PreviewMedia): void {
+  private media(kind: PreviewKind | 'segment', media: PreviewMedia): void {
     if (this.stopped) return
+    if (kind === 'segment') {
+      const videos = this.state.resultVideos ?? []
+      const index = videos.findIndex((item) => item.source === media.source)
+      if (index >= 0 && videos[index]?.outputLabel === media.outputLabel) return
+      const next = [...videos]
+      if (index < 0) next.push(media)
+      else next[index] = media
+      this.lastMediaAt = Date.now()
+      this.nextDecisionAt = this.lastMediaAt + 180000
+      this.decisionController?.abort()
+      this.update({ resultVideos: next.slice(0, 100), previewMonitoring: this.monitoring() })
+      return
+    }
     if (this.state[kind]?.source === media.source && (kind !== 'final' || this.state.draft?.source !== media.source)) return
     const recovering = Boolean(this.state.previewMonitoring?.staleSince)
     this.lastMediaAt = Date.now()
@@ -94,6 +110,7 @@ export class RunningHubPreviewSession implements PreviewSession {
       if (recovering) this.log({ event: 'monitor', reason: 'recovered', role: kind, ...this.monitoring() })
       this.update({ previewMonitoring: { ...this.monitoring(), mode: this.socket?.readyState === WebSocket.OPEN ? 'websocket' : 'polling' }, notice: '',
         stage: kind === 'final' ? '已取得成片，继续核对远端状态' : kind === 'draft' ? '低清视频已就绪，等待最终成片'
+          : media.outputLabel ? `${media.outputLabel} · ${this.state.samplingStep}/${this.state.samplingTotal} 步`
           : this.state.draft ? '低清已就绪，继续处理最终成片' : '采样中' })
     }
   }
@@ -217,9 +234,7 @@ export class RunningHubPreviewSession implements PreviewSession {
     this.credential = ''
     this.controller.abort()
     if (this.timer) clearTimeout(this.timer)
-    if (this.handshakeTimer) clearTimeout(this.handshakeTimer)
-    this.socket?.close()
-    this.socket = null
+    this.closeSocket()
   }
 
   private async request(path: string, body: Record<string, unknown>): Promise<unknown> {
@@ -294,8 +309,8 @@ export class RunningHubPreviewSession implements PreviewSession {
       if (!terminal.has(remoteStatus)) {
         const videos: PreviewMedia[] = []
         for (const output of result.results ?? []) {
-          const role = this.workflow ? output.nodeId ? this.workflow.videoOutputs.find((item) => item.nodeId === output.nodeId)?.kind
-            : classifyWorkflowVideo(output.url, this.workflow) : null
+          const entry = this.workflow && resolveVideoOutput(output.url, this.workflow, output.nodeId)
+          const role = entry?.kind
           if (output.outputType.toLowerCase() !== 'mp4') {
             this.log({ event: 'output', endpoint: 'query', reason: 'unsupported-type' })
             continue
@@ -304,7 +319,7 @@ export class RunningHubPreviewSession implements PreviewSession {
             this.log({ event: 'output', endpoint: 'query', reason: 'domain-rejected' })
             continue
           }
-          const media: PreviewMedia = { source: output.url, mime: 'video/mp4', receivedAt: now }
+          const media: PreviewMedia = { source: output.url, outputLabel: outputLabel(entry?.prefix), mime: 'video/mp4', receivedAt: now }
           videos.push(media)
           if (!(this.state.resultVideos ?? []).some((item) => item.source === media.source)) {
             this.log({ event: 'output', endpoint: 'query', reason: 'accepted', role: role ?? 'unclassified' })
@@ -323,9 +338,7 @@ export class RunningHubPreviewSession implements PreviewSession {
       }
       if (remoteStatus === 'cancelled') {
         this.update({ connection: 'completed', stage: '远端任务已取消', notice: '' })
-        if (this.handshakeTimer) clearTimeout(this.handshakeTimer)
-        this.socket?.close()
-        this.socket = null
+        this.closeSocket()
         this.credential = ''
         return
       }
@@ -346,12 +359,10 @@ export class RunningHubPreviewSession implements PreviewSession {
             this.log({ event: 'output', nodeId, host, reason: host ? 'domain-rejected' : 'invalid-url' })
             continue
           }
-          const media: PreviewMedia = { source: output.url, mime: 'video/mp4', receivedAt: now }
+          const entry = this.workflow && resolveVideoOutput(output.url, this.workflow, output.nodeId)
+          const role = entry?.kind
+          const media: PreviewMedia = { source: output.url, outputLabel: outputLabel(entry?.prefix), mime: 'video/mp4', receivedAt: now }
           resultVideos.push(media)
-          // V2 实际响应可带 nodeId；有节点身份时以原角色快照为准，不用文件名覆盖未知节点。
-          const role = this.workflow ? output.nodeId
-            ? this.workflow.videoOutputs.find((item) => item.nodeId === output.nodeId)?.kind ?? null
-            : classifyWorkflowVideo(output.url, this.workflow) : null
           this.log({ event: 'output', nodeId, host, role: role ?? 'unclassified', reason: 'accepted' })
           if (role) this.media(role, media)
         }
@@ -374,18 +385,22 @@ export class RunningHubPreviewSession implements PreviewSession {
               && Number.isFinite(Number(output.taskCostTime)) && Number(output.taskCostTime) > 0 ? [Number(output.taskCostTime)] : []))
             if (times.size === 1) this.update({ executionSeconds: [...times][0] })
             for (const output of outputs.data) {
-              const role = this.workflow?.videoOutputs.find((item) => item.nodeId === output.nodeId)?.kind
+              const entry = this.workflow?.videoOutputs.find((item) => item.nodeId === output.nodeId)
+              const role = entry?.kind
               if (role && output.fileType.toLowerCase() === 'mp4' && allowedMediaUrl(output.fileUrl)) {
-                this.media(role, { source: output.fileUrl, mime: 'video/mp4', receivedAt: now })
+                this.media(role, { source: output.fileUrl, outputLabel: outputLabel(entry?.prefix), mime: 'video/mp4', receivedAt: now })
               }
             }
           }
         } catch (error) { this.log({ event: 'legacy-error', reason: error instanceof z.ZodError ? 'schema' : 'network' }) }
         if (this.stopped) return
+        const partial = remoteStatus === 'success' && !this.state.final &&
+          (this.state.draft?.outputLabel || this.state.resultVideos?.some((item) => item.outputLabel))
         this.update({
-          connection: 'completed', stage: remoteStatus === 'success' ? '远端任务已完成' : '远端任务失败',
+          connection: 'completed', stage: partial ? '任务已结束，成片未返回' : remoteStatus === 'success' ? '远端任务已完成' : '远端任务失败',
           notice: remoteStatus === 'success' && !this.state.final ? rejectedVideos > 0
-            ? `平台返回的视频中有 ${rejectedVideos} 个地址被安全规则拒绝，请导出任务诊断日志查看原因`
+            ? `平台返回的视频中有 ${rejectedVideos} 个地址被安全规则拒绝，请查看任务诊断日志`
+            : partial ? '已收到部分视频，平台暂未返回成片'
             : this.state.resultVideos?.length
             ? '已取得平台视频地址，低清与成片角色尚未分类；可查看下方平台视频输出'
             : '任务已完成，平台暂未返回可识别的视频地址' : ''
@@ -397,8 +412,7 @@ export class RunningHubPreviewSession implements PreviewSession {
           this.timer = setTimeout(() => void this.poll(), 5000)
           return
         }
-        this.socket?.close()
-        this.socket = null
+        this.closeSocket()
         this.credential = ''
         return
       }
@@ -432,8 +446,7 @@ export class RunningHubPreviewSession implements PreviewSession {
       this.failures += 1
       if (terminal.has(this.state.remoteStatus) && this.failures >= 3) {
         this.update({ connection: 'completed', notice: '保留已确认的任务终态，结果补查失败；请检查原账号权限或平台结果有效期' })
-        this.socket?.close()
-        this.socket = null
+        this.closeSocket()
         this.credential = ''
         return
       }
@@ -448,16 +461,34 @@ export class RunningHubPreviewSession implements PreviewSession {
     if (!this.stopped && this.snapshot().cancelState !== 'requested') this.timer = setTimeout(() => void this.poll(), Math.min(30000, 5000 * Math.max(1, this.failures)))
   }
 
+  private closeSocket(): void {
+    this.releaseHandshake?.()
+    if (this.handshakeTimer) clearTimeout(this.handshakeTimer)
+    this.socket?.close()
+    this.socket = null
+  }
+
   private openSocket(url: string): void {
     if (this.stopped) return
     const attempt = ++this.socketAttempt
-    this.log({ event: 'socket', reason: 'connecting', socketAttempt: attempt })
+    const address = new URL(url)
+    const fingerprint = createHash('sha256').update(url).digest('hex')
+    const context = { event: 'socket' as const, socketAttempt: attempt, host: address.hostname,
+      ...(/^\d{1,30}$/.test(this.state.workflowId) ? { workflowId: this.state.workflowId } : {}),
+      ...(this.lastSocketHash ? { sameSocketUrl: fingerprint === this.lastSocketHash } : {}) }
+    this.lastSocketHash = fingerprint
+    this.log({ ...context, reason: 'connecting', socketPhase: 'handshake', remoteStatus: this.state.remoteStatus })
+    this.releaseHandshake?.()
+    const diagnostic = observeHandshake(address)
+    this.releaseHandshake = diagnostic.finish
     let socket: WebSocket
     try { socket = new WebSocket(url) }
-    catch {
-      this.log({ event: 'socket', reason: 'network', socketAttempt: attempt })
+    catch (error) {
+      const failure = diagnostic.failure(false, false, error)
+      this.log({ ...context, reason: 'network', socketPhase: 'create', ...failure.fields })
       this.socketRetryAt = Date.now() + 15000
-      throw new Error('预览连接创建失败，继续轮询')
+      this.update({ connection: 'reconnecting', notice: `第 ${attempt} 次预览连接创建失败 · ${failure.description}，正在轮询平台状态` })
+      return
     }
     this.socket = socket
     let openedAt = 0
@@ -465,7 +496,8 @@ export class RunningHubPreviewSession implements PreviewSession {
     if (this.handshakeTimer) clearTimeout(this.handshakeTimer)
     this.handshakeTimer = setTimeout(() => {
       if (this.socket === socket && socket.readyState === WebSocket.CONNECTING) {
-        this.log({ event: 'socket', reason: 'timeout', socketAttempt: attempt, durationMs: 20000 })
+        this.log({ ...context, reason: 'timeout', socketPhase: 'handshake', durationMs: 20000,
+          ...diagnostic.failure(false, true).fields })
         handshakeTimedOut = true
         socket.close()
       }
@@ -474,7 +506,7 @@ export class RunningHubPreviewSession implements PreviewSession {
       if (this.stopped || this.socket !== socket) return
       if (this.handshakeTimer) clearTimeout(this.handshakeTimer)
       openedAt = Date.now()
-      this.log({ event: 'socket', reason: 'accepted', socketAttempt: attempt })
+      this.log({ ...context, reason: 'accepted', socketPhase: 'handshake', ...diagnostic.finish() })
       this.update({ connection: 'connected', notice: '', stage: this.state.sampling ? this.state.stage : '等待工作流预览',
         previewMonitoring: { ...this.state.previewMonitoring, ...this.monitoring() } })
     })
@@ -494,25 +526,35 @@ export class RunningHubPreviewSession implements PreviewSession {
       try { this.receive(value, length) }
       catch { this.log({ event: 'socket-message', reason: 'handler-error', payloadLength: length, socketAttempt: attempt }) }
     })
-    const disconnected = () => {
+    const phase = (): 'stream' | 'handshake' => openedAt ? 'stream' : 'handshake'
+    let retryScheduled = false
+    const disconnected = (code?: number) => {
       if (this.stopped || this.socket !== socket || terminal.has(this.state.remoteStatus) || this.state.cancelState === 'requested') return
       if (this.handshakeTimer) clearTimeout(this.handshakeTimer)
-      this.socketRetryAt = Date.now() + 15000
+      if (!retryScheduled) this.socketRetryAt = Date.now() + 15000
+      retryScheduled = true
+      const failure = diagnostic.failure(Boolean(openedAt), handshakeTimedOut)
+      const stage = openedAt ? '预览流断开' : '预览握手失败'
+      const detail = code ? ` · 关闭码 ${code}` : ''
       this.update({ connection: 'reconnecting', previewMonitoring: { ...this.state.previewMonitoring, ...this.monitoring(), mode: 'polling' },
-        notice: '预览连接异常，已使用轮询查询平台状态和视频结果；保留最近画面并等待重连' })
+        stage: this.state.remoteStatus === 'running' ? '平台运行中，预览重连中' : this.state.stage,
+        notice: `${stage}（第 ${attempt} 次）· ${failure.description}${detail}。正在轮询状态和成片，约 15 秒后重连。` })
     }
-    socket.addEventListener('error', () => {
-      this.log({ event: 'socket', reason: 'network', socketAttempt: attempt, ...this.monitoring() })
+    socket.addEventListener('error', (event) => {
+      const failure = diagnostic.failure(Boolean(openedAt), handshakeTimedOut, 'error' in event ? event.error : undefined)
+      this.log({ ...context, reason: 'network', socketPhase: phase(), ...failure.fields, ...this.monitoring() })
       disconnected()
     })
     socket.addEventListener('close', (event) => {
       // 关闭文本可能包含签名、路径或凭证，只记录是否提供，保留安全的数字关闭码。
-      this.log({ event: 'socket', reason: 'closed', socketAttempt: attempt, closeCode: event.code,
+      const local = this.stopped || this.state.cancelState === 'requested' || terminal.has(this.state.remoteStatus)
+      const fields = local ? diagnostic.finish() : diagnostic.failure(Boolean(openedAt), handshakeTimedOut).fields
+      this.log({ ...context, reason: 'closed', socketPhase: phase(), ...fields, closeCode: event.code, remoteStatus: this.state.remoteStatus,
         closeReason: event.reason ? 'provided-redacted' : 'empty', wasClean: event.wasClean,
         closeOrigin: this.stopped ? 'local-stop' : this.state.cancelState === 'requested' ? 'cancel'
           : terminal.has(this.state.remoteStatus) ? 'terminal' : handshakeTimedOut ? 'handshake-timeout' : 'transport',
         durationMs: openedAt ? Math.max(0, Date.now() - openedAt) : 0, ...this.monitoring() })
-      disconnected()
+      disconnected(event.code)
     })
   }
 
@@ -542,7 +584,10 @@ export class RunningHubPreviewSession implements PreviewSession {
       this.update({ step: sampling.step, total: sampling.total, samplingStep: sampling.step, samplingTotal: sampling.total,
         ...(!this.state.runningObservedAt && !terminal.has(this.state.remoteStatus) ? { runningObservedAt: new Date().toISOString() } : {}),
         ...(sampling.media ? { stage: this.state.draft ? '低清已就绪，继续处理最终成片' : '采样中', notice: '' } : {}) })
-      if (sampling.media) this.media('sampling', sampling.media)
+      if (sampling.media) {
+        const label = this.workflow?.samplingLabels?.[nodeId]
+        this.media('sampling', label ? { ...sampling.media, outputLabel: label } : sampling.media)
+      }
     } else if (type === 'executed' && typeof data.node === 'string') {
       const output = this.workflow ? parseOutput(data.node, data.output, this.workflow) : null
       if (output) {
@@ -585,9 +630,7 @@ export class RunningHubPreviewSession implements PreviewSession {
       }
       this.update({ cancelState: 'requested', cancelRequestedAt: new Date().toISOString(), connection: 'completed', stage: '已取消', notice: '平台已接受取消请求，本地占位已释放；不再自动核实，不保证退款' })
       if (this.timer) clearTimeout(this.timer)
-      if (this.handshakeTimer) clearTimeout(this.handshakeTimer)
-      this.socket?.close()
-      this.socket = null
+      this.closeSocket()
       this.repollRequested = false
       this.credential = ''
     } catch {

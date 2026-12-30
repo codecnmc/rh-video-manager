@@ -3,9 +3,9 @@ import type { VideoDraft } from '../../../shared/contracts/video'
 import type { DraftReference, ReferenceKind } from '../../../shared/contracts/references'
 import { inspectWorkflowPreview } from './workflow-preview'
 
-type Graph = Record<string, { class_type: string; inputs: Record<string, unknown>; [key: string]: unknown }>
+export type Graph = Record<string, { class_type: string; inputs: Record<string, unknown>; [key: string]: unknown }>
 type UploadedMedia = { reference: DraftReference; filename: string }
-export type NativeH3MediaBinding = (media: UploadedMedia[], prompt: string) => void
+export type NativeH3MediaBinding = (media: UploadedMedia[], prompt: string, promptB?: string, additional?: string[]) => void
 const linkSchema = z.tuple([z.string(), z.number().int().nonnegative()])
 const referenceField = /^ref_(?:images\.ref_image_|videos\.ref_video_|audios\.ref_audio_|video_audios\.ref_video_audio_)\d+$/
 const slots = {
@@ -39,22 +39,41 @@ export function prepareNativeH3Graph(graph: Graph, nodeId: string, draft: VideoD
   if (chroma !== undefined && (typeof chroma !== 'string' || !['auto', '444', '422', '420'].includes(chroma))) throw new Error('线上 CreateVideo 色度采样参数无效，请选择 auto、444、422 或 420')
   if (!['match', 'max'].includes(String(node.inputs.ref_image_size))) throw new Error('线上原生 H3 参考图尺寸模式不兼容')
 
+  const ratios = { '16:9': '16:9 (Widescreen)', '9:16': '9:16 (Portrait Widescreen)', '1:1': '1:1 (Square)' }
+  canvas.inputs.aspect_ratio = ratios[draft.aspectRatio]
+  canvas.inputs.megapixels = draft.resolution === '480P' ? 0.4 : draft.resolution === '720P' ? 0.9 : 2.0
+  node.inputs.prompt = draft.prompt
+  // 原生 H3 使用 24 fps 与 17n+5 帧格点；直接写入数值，不执行模板数学表达式。
+  node.inputs.length = Math.ceil((draft.duration * 24 - 5) / 17) * 17 + 5
+  return prepareReferenceInputs(graph, node)
+}
+
+export function prepareReferenceInputs(graph: Graph, node: Graph[string], director?: { continuation: Graph[string] | undefined; additional?: Graph[string][] }): NativeH3MediaBinding {
+  const continuation = director?.continuation
   const templates: Partial<Record<ReferenceKind, Graph[string]>> = {}
   const oldLoaders = new Set<string>()
-  for (const [field, value] of Object.entries(node.inputs)) {
-    if (!referenceField.test(field)) {
-      if (/^ref_(images|videos|audios|video_audios)(?:\.|$)/.test(field)) throw new Error('线上原生 H3 包含未适配的参考槽位')
-      continue
+  const segments = continuation ? [node, continuation, ...(director?.additional ?? [])] : [node]
+  for (const segment of segments) {
+    for (const [field, value] of Object.entries(segment.inputs)) {
+      if (!referenceField.test(field)) {
+        if (/^ref_(images|videos|audios|video_audios)(?:\.|$)/.test(field)) throw new Error('线上原生 H3 包含未适配的参考槽位')
+        continue
+      }
+      // 视频原声会占用 Audio 编号，不能与独立音频静默混用。
+      if (field.startsWith('ref_video_audios.')) throw new Error('当前原生 H3 请将参考视频原声作为独立音频绑定，移除配对原声连接后再提交')
+      const kind = (Object.keys(slots) as ReferenceKind[]).find((item) => field.startsWith(slots[item].group))
+      const link = linkSchema.safeParse(value)
+      const loader = link.success ? graph[link.data[0]] : undefined
+      if (!kind || !link.success || link.data[1] !== 0 || loader?.class_type !== slots[kind].type || typeof loader.inputs[slots[kind].field] !== 'string') throw new Error('线上原生 H3 参考槽位须直接连接受支持的上传加载节点')
+      templates[kind] ??= structuredClone(loader)
+      oldLoaders.add(link.data[0])
+      delete segment.inputs[field]
     }
-    // 视频原声会占用 Audio 编号，不能与独立音频静默混用。
-    if (field.startsWith('ref_video_audios.')) throw new Error('当前原生 H3 请将参考视频原声作为独立音频绑定，移除配对原声连接后再提交')
-    const kind = (Object.keys(slots) as ReferenceKind[]).find((item) => field.startsWith(slots[item].group))
-    const link = linkSchema.safeParse(value)
-    const loader = link.success ? graph[link.data[0]] : undefined
-    if (!kind || !link.success || link.data[1] !== 0 || loader?.class_type !== slots[kind].type || typeof loader.inputs[slots[kind].field] !== 'string') throw new Error('线上原生 H3 参考槽位须直接连接受支持的上传加载节点')
-    templates[kind] ??= structuredClone(loader)
-    oldLoaders.add(link.data[0])
-    delete node.inputs[field]
+  }
+  // 导演台模板中禁用的空槽不会导出到 API 图，按实际上传数量补建原生加载器。
+  if (director) {
+    templates.image ??= { class_type: 'LoadImage', inputs: {} }
+    templates.audio ??= { class_type: 'LoadAudio', inputs: {} }
   }
   // 未绑定槽位直接移除，不能发送 example.png、空视频或 None 音频作为用户参考。
   for (const id of oldLoaders) {
@@ -64,20 +83,16 @@ export function prepareNativeH3Graph(graph: Graph, nodeId: string, draft: VideoD
     }))
     if (!used) delete graph[id]
   }
-  const ratios = { '16:9': '16:9 (Widescreen)', '9:16': '9:16 (Portrait Widescreen)', '1:1': '1:1 (Square)' }
-  canvas.inputs.aspect_ratio = ratios[draft.aspectRatio]
-  canvas.inputs.megapixels = draft.resolution === '480P' ? 0.4 : draft.resolution === '720P' ? 0.9 : 2.0
-  node.inputs.prompt = draft.prompt
-  // 原生 H3 使用 24 fps 与 17n+5 帧格点；直接写入数值，不执行模板数学表达式。
-  node.inputs.length = Math.ceil((draft.duration * 24 - 5) / 17) * 17 + 5
   const created = new Set<string>()
-  return (media, prompt) => {
+  return (media, prompt, promptB) => {
     const counts = { image: 0, video: 0, audio: 0 }
     for (const item of media) {
       const kind = item.reference.kind
       if (!templates[kind] || ++counts[kind] > slots[kind].limit) throw new Error(`当前原生 H3 工作流缺少可用的${kind === 'image' ? '图片' : kind === 'video' ? '视频' : '音频'}槽位或超出数量上限`)
     }
-    for (const field of Object.keys(node.inputs)) if (referenceField.test(field)) delete node.inputs[field]
+    for (const segment of segments) {
+      for (const field of Object.keys(segment.inputs)) if (referenceField.test(field)) delete segment.inputs[field]
+    }
     for (const id of created) delete graph[id]
     created.clear()
     const indices = { image: 0, video: 0, audio: 0 }
@@ -93,8 +108,10 @@ export function prepareNativeH3Graph(graph: Graph, nodeId: string, draft: VideoD
       while (graph[String(nextId)]) nextId++
       const id = String(nextId++)
       graph[id] = loader; created.add(id)
-      node.inputs[`${slots[kind].group}${indices[kind]++}`] = [id, 0]
+      const field = `${slots[kind].group}${indices[kind]++}`
+      for (const segment of segments) segment.inputs[field] = [id, 0]
     }
     node.inputs.prompt = prompt
+    if (continuation) continuation.inputs.prompt = promptB
   }
 }

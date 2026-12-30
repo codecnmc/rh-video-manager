@@ -5,6 +5,8 @@ export const replaceDraftReferenceSchema = draftReferencesSchema.extend({
   id: z.string().uuid(), expectedAssetId: z.string().uuid(), assetId: z.string().uuid(), expectedUpdatedAt: z.string().datetime()
 }).strict()
 export type ReplaceDraftReference = z.infer<typeof replaceDraftReferenceSchema>
+export const replaceLocalVideoSchema = replaceDraftReferenceSchema.pick({ draftId: true, id: true, expectedAssetId: true })
+export type ReplaceLocalVideo = z.infer<typeof replaceLocalVideoSchema>
 export const importReferencesSchema = draftReferencesSchema.extend({ kind: z.enum(['image', 'video', 'audio']) })
 export const pastedImageMaxBytes = 10 * 1024 * 1024
 export const pastedImageSchema = z.object({

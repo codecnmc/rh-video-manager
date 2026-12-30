@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { videoDraftSchema } from './video'
+import { directorSchema, videoDraftFields } from './video'
 
 export const videoSubmissionLimitSchema = z.union([z.literal(-1), z.number().int().min(1).max(1000)])
 
@@ -27,7 +27,12 @@ export const mcpSaveVideoGroupSchema = mcpDraftScopeSchema.extend({
 export type McpSaveVideoGroup = z.infer<typeof mcpSaveVideoGroupSchema>
 export const mcpSaveDraftSchema = mcpDraftScopeSchema.extend({
   expectedRevision: z.number().int().nonnegative(),
-  draft: videoDraftSchema.omit({ id: true, promptDocument: true, timingSamples: true }).extend({ id: z.string().uuid().nullable() })
+  draft: videoDraftFields.omit({ id: true, promptDocument: true, timingSamples: true }).extend({
+    id: z.string().uuid().nullable(), director: directorSchema.optional()
+  })
+})
+export const mcpDraftWriteSchema = mcpSaveDraftSchema.extend({
+  draft: mcpSaveDraftSchema.shape.draft.partial({ resolution: true })
 })
 export const mcpReferenceScopeSchema = mcpDraftScopeSchema.extend({ draftId: z.string().uuid() })
-export type McpSaveDraft = z.infer<typeof mcpSaveDraftSchema>
+export type McpSaveDraft = z.infer<typeof mcpDraftWriteSchema>

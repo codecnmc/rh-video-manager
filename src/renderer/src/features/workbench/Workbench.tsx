@@ -8,7 +8,7 @@ import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { faFilm, faPlus, faChevronDown, faBookOpen, faVideo, faImage, faImages, faListCheck, faClapperboard,
   faGear, faRotateRight, faTriangleExclamation, faXmark, faTrash, faPuzzlePiece, faPen, faBars, faAnglesLeft, faArrowUpRightFromSquare, faEllipsis, faMicrophone } from '@fortawesome/free-solid-svg-icons'
 import type { Project, Workspace } from '@contracts/workspace'
-import type { VideoDraft } from '@contracts/video'
+import { directorWorkflows, type DirectorMode, type VideoDraft } from '@contracts/video'
 import type { PreviewKind, PreviewNotificationTarget, PreviewSnapshot } from '@contracts/preview'
 import { Button } from '@/components/ui/button'
 import { AccountsPanel, PoolStatus } from '@/features/accounts'
@@ -25,7 +25,7 @@ import { useWorkspace } from './use-workspace'
 import { usePreviews } from './use-previews'
 import { resolveSavedDraft, useWorkbenchUi } from './workbench-store'
 import { PreviewPanel } from './components/PreviewPanel'
-import { VideoInspector } from '@/features/video'
+import { DirectorDesk } from '@/features/video'
 import { ScriptLibrary, useScriptLibraryUi } from '@/features/scripts'
 import { AssemblyLibrary } from '@/features/assembly'
 import { ImageGenerationLibrary, useImageGenerationUi } from '@/features/image-generation'
@@ -55,8 +55,12 @@ const RetainedAssemblyPage = memo(function RetainedAssemblyPage({ projectId, act
   </div>
 })
 
-function newVideo(): VideoDraft {
-  return { id: crypto.randomUUID(), title: '未命名视频', description: '', prompt: '', promptDocument: '', duration: 8, aspectRatio: '16:9', resolution: '720P', instance: 'plus', instanceMode: 'auto' }
+function newVideo(mode: DirectorMode): VideoDraft {
+  const draft: VideoDraft = { id: crypto.randomUUID(), title: '未命名视频', description: '', prompt: '', promptDocument: '', duration: 8, aspectRatio: '16:9', resolution: '720P', instance: 'plus', instanceMode: 'auto' }
+  const preset = directorWorkflows[mode]
+  return { ...draft, resolution: mode === 'motion' || mode === 'motionTail' ? '480P' : draft.resolution,
+    duration: preset.duration, title: preset.name,
+    director: mode === 'long' ? { mode, promptB: '' } : { mode } }
 }
 
 export function Workbench() {
@@ -127,16 +131,20 @@ function WorkbenchContent({ detached }: { detached: boolean }) {
   const busy = workspace.save.isPending || workspace.remove.isPending || workspace.copy.isPending
   const project = data?.projects.find((item) => item.id === ui.projectId) ?? data?.projects[0]
   const groups = project?.videoGroups ?? []
-  const groupedDrafts = (project?.videoDrafts ?? []).filter((item) => groupFilter === 'all' || (groupFilter === 'ungrouped' ? !item.groupId : item.groupId === groupFilter))
+  const [createSlot, setCreateSlot] = useState<HTMLSpanElement | null>(null)
+  const editingVideo = ui.view === 'director' || ui.view === 'video'
+  const scratchKey = `${project?.id}:director`
+  const moduleDrafts = project?.videoDrafts ?? []
+  const groupedDrafts = moduleDrafts.filter((item) => groupFilter === 'all' || (groupFilter === 'ungrouped' ? !item.groupId : item.groupId === groupFilter))
   const visibleDrafts = groupedDrafts.filter((item) => `${item.title}\n${item.description}`.toLowerCase().includes(search.trim().toLowerCase()))
   const selectedVisibleCount = visibleDrafts.filter((item) => selectedDrafts.includes(item.id)).length
   const allVisibleSelected = visibleDrafts.length > 0 && selectedVisibleCount === visibleDrafts.length
-  const savedDraft = resolveSavedDraft(project?.videoDrafts ?? [], ui)
-  const draft = savedDraft ?? (project ? scratch[project.id] : undefined)
+  const savedDraft = resolveSavedDraft(moduleDrafts, ui) ?? moduleDrafts.find((item) => item.id === scratch[scratchKey]?.id)
+  const draft = savedDraft ?? (project ? scratch[scratchKey] : undefined)
   const selectedBoardId = useImageGenerationUi((state) => state.boardByProject[project?.id ?? 'public'] ?? null)
   const windows = useWorkbenchWindows({ projectId: project?.id ?? null,
-    view: ui.view === 'video' || ui.view === 'image-generation' ? ui.view : 'other',
-    draftId: ui.view === 'video' ? draft?.id ?? null : null,
+    view: editingVideo ? 'video' : ui.view === 'image-generation' ? ui.view : 'other',
+    draftId: editingVideo ? draft?.id ?? null : null,
     boardId: ui.view === 'image-generation' ? selectedBoardId : null, dirty }, Boolean(data))
   const peers = windows.peers
   const sharedDocument = ui.view === 'image-generation' ? '画布' : '草稿'
@@ -145,9 +153,14 @@ function WorkbenchContent({ detached }: { detached: boolean }) {
   const queueCounts = summarizeQueue(allTasks)
   const draftTasks = tasks.filter((task) => task.draftId === draft?.id).sort((a, b) => (b.submittedAt ?? '').localeCompare(a.submittedAt ?? '') || b.id.localeCompare(a.id))
   const preview = draftTasks.find((task) => task.id === activeTask) ?? draftTasks[0]
+  // 同一普通镜头可切换工作流，回看时以任务记录为准。
+  const previewMode = draft?.director && draft.director.mode !== 'single'
+    ? draft.director.mode
+    : preview?.provider !== 'comfyui' && preview?.workflowId === directorWorkflows.single.workflowId
+      ? 'single' : undefined
   const selectedExtension = extensions.data?.find((item) => item.id === extensionSelection?.extensionId)
   const extensionTitle = selectedExtension?.manifest.contributes.pages?.find((page) => page.id === extensionSelection?.pageId)?.title ?? '插件页面'
-  const headings = { 'voice-design': '音色设计', 'voice-clone': '声音克隆', voices: '公共音色库', tutorial: '使用教程', video: '视频生成', 'image-generation': '素材生成', assembly: '排片剪辑库', 'script-library': '剧本库', settings: '设置', skills: 'Skill', 'extension-page': extensionTitle, assets: '素材库', accounts: '账号池', workflows: '工作流', analytics: '统计与分析', mcp: 'MCP', extensions: '插件', tasks: '任务队列' }
+  const headings = { 'voice-design': '音色设计', 'voice-clone': '声音克隆', voices: '公共音色库', tutorial: '使用教程', video: '视频生成', director: '视频生成', 'image-generation': '素材生成', assembly: '排片剪辑库', 'script-library': '剧本库', settings: '设置', skills: 'Skill', 'extension-page': extensionTitle, assets: '素材库', accounts: '账号池', workflows: '工作流', analytics: '统计与分析', mcp: 'MCP', extensions: '插件', tasks: '任务队列' }
 
   useEffect(() => {
     if (detached || !data) return
@@ -195,8 +208,9 @@ function WorkbenchContent({ detached }: { detached: boolean }) {
   }, [ui.view, project?.id, !!data])
 
   useEffect(() => {
-    if (project) setScratch((current) => current[project.id] ? current : { ...current, [project.id]: newVideo() })
-  }, [project?.id])
+    if (project) setScratch((current) => current[scratchKey] ? current :
+      { ...current, [scratchKey]: newVideo('single') })
+  }, [scratchKey])
   useEffect(() => {
     const handler = (event: BeforeUnloadEvent) => { if (dirty || Object.values(assemblyDirty).some(Boolean)) event.preventDefault() }
     window.addEventListener('beforeunload', handler)
@@ -249,9 +263,12 @@ function WorkbenchContent({ detached }: { detached: boolean }) {
       ui.selectProject(created.id); ui.setView('video'); setGroupFilter('all'); setSelectedDrafts([]); setSearch(''); setActiveTask(null)
     }
   }
-  function newDraft() {
+  function openVideoPage() {
+    if (!editingVideo) void navigate(() => ui.setView('video'))
+  }
+  function newDraft(mode: DirectorMode) {
     if (!project) return
-    navigate(() => { setScratch((current) => ({ ...current, [project.id]: { ...newVideo(), groupId: groups.some((item) => item.id === groupFilter) ? groupFilter : undefined } })); setActiveTask(null); ui.startDraft() })
+    navigate(() => { setScratch((current) => ({ ...current, [scratchKey]: { ...newVideo(mode), groupId: groups.some((item) => item.id === groupFilter) ? groupFilter : undefined } })); setActiveTask(null); ui.startDraft() })
   }
   async function saveGroup(name: string) {
     if (!data || !project || !groupDialog || busy || dirty) throw new Error('请先保存当前修改，再管理分集分组')
@@ -315,7 +332,7 @@ function WorkbenchContent({ detached }: { detached: boolean }) {
         ui.selectProject(null)
         setGroupFilter('all'); setSelectedDrafts([]); setSearch('')
       } else if (kind === 'video') {
-        setScratch((current) => ({ ...current, [project.id]: newVideo() }))
+        setScratch((current) => ({ ...current, [scratchKey]: newVideo('single') }))
         ui.selectDraft(null)
       }
       setNotice('已删除，底层记录与文件保留用于恢复')
@@ -325,7 +342,7 @@ function WorkbenchContent({ detached }: { detached: boolean }) {
     const targetProject = data?.projects.find((item) => item.id === task.projectId)
     if (!targetProject?.videoDrafts.some((item) => item.id === task.draftId)) { setNotice('任务所属项目或草稿已不可用'); return }
     // 同草稿只切换预览，不能重挂载编辑器或清除未保存内容。
-    if (project?.id === task.projectId && draft?.id === task.draftId && ui.view === 'video') {
+    if (project?.id === task.projectId && draft?.id === task.draftId && editingVideo) {
       setActiveTask(task.id)
       if (preferredKind) ui.setPreviewKind(preferredKind)
       ui.setQueueOpen(false)
@@ -333,8 +350,9 @@ function WorkbenchContent({ detached }: { detached: boolean }) {
     }
     navigate(() => {
       setEditorVersion((version) => version + 1)
+      const selected = targetProject.videoDrafts.find((item) => item.id === task.draftId)
       ui.selectProject(task.projectId); ui.selectDraft(task.draftId); ui.setView('video'); setActiveTask(task.id)
-      setGroupFilter(targetProject.videoDrafts.find((item) => item.id === task.draftId)?.groupId ?? 'ungrouped')
+      setGroupFilter(selected?.groupId ?? 'ungrouped')
       setSearch(''); setSelectedDrafts([]); ui.setQueueOpen(false)
       ui.setPreviewKind(preferredKind ?? (task.final ? 'final' : task.draft ? 'draft' : task.sampling ? 'sampling' : 'final'))
     })
@@ -369,10 +387,10 @@ function WorkbenchContent({ detached }: { detached: boolean }) {
     {windows.error ? <span className="text-warning" title={windows.error}>窗口状态不可用</span> : peers && peers.project.length > 0 && <span className={peers.editing.length ? 'text-warning' : 'muted'}
       title={peers.project.map((peer) => `窗口 ${peer.windowId} · ${peer.view === 'video' ? '视频草稿' : peer.view === 'image-generation' ? '素材画布' : '其他页面'} · ${peer.dirty ? '有未保存修改' : '已打开'}`).join('\n')}>
       {peers.document.length ? `同一${sharedDocument}另 ${peers.document.length} 个窗口${peers.editing.length ? ` · ${peers.editing.length} 个未保存` : ''}` : `此项目另 ${peers.project.length} 个窗口`}
-      {ui.view === 'video' && ` · ${workspace.error ? '同步失败' : workspace.hasExternalChanges ? '有外部更新' : `版本 ${data.revision}`}`}
+      {editingVideo && ` · ${workspace.error ? '同步失败' : workspace.hasExternalChanges ? '有外部更新' : `版本 ${data.revision}`}`}
     </span>}
   </div>
-  {ui.view === 'video' && <div className="button-row"><TaskHeaderStatus task={preview} onNotice={setNotice} />
+  {editingVideo && <div className="button-row"><TaskHeaderStatus task={preview} onNotice={setNotice} />
     {workspace.hasExternalChanges && <span role="status" className="text-warning">已有外部新版本 · 本地修改未覆盖 · 请重新载入</span>}
     <Button variant="ghost" size="icon" title="重新载入视频草稿" aria-label="重新载入视频草稿" disabled={busy} onClick={async () => {
       if (dirty && !await confirmAction('放弃当前界面未保存的修改，载入已保存的最新草稿和参考素材？此操作不会覆盖外部更新，也不会更改生成记录。')) return
@@ -397,7 +415,7 @@ function WorkbenchContent({ detached }: { detached: boolean }) {
           {!data.projects.length && <SelectOption value="">暂无项目</SelectOption>}{data.projects.map((item) => <SelectOption key={item.id} value={item.id}>{item.name}</SelectOption>)}</SelectField></div>
       <div className="primary-navigation">
         <div className="sidebar-group-label">创作</div>
-        {showModule('video') && <SidebarWindowMenu disabled={openingSidebarWindow} onOpen={() => void openSidebarWindow('video')}><Button data-guide-target="video" variant="unstyled" title="视频生成 · 右键可在新窗口打开" aria-label="视频生成" className={`nav-item ${ui.view === 'video' ? 'active' : ''}`} onClick={() => navigate(() => ui.setView('video'))}><FontAwesomeIcon icon={faVideo} /><span>视频生成</span></Button></SidebarWindowMenu>}
+        {showModule('video') && <SidebarWindowMenu disabled={openingSidebarWindow} onOpen={() => void openSidebarWindow('video')}><Button data-guide-target="video" variant="unstyled" title="视频生成 · 右键可在新窗口打开" aria-label="视频生成" className={`nav-item ${editingVideo ? 'active' : ''}`} onClick={() => openVideoPage()}><FontAwesomeIcon icon={faVideo} /><span>视频生成</span></Button></SidebarWindowMenu>}
         {showModule('assembly') && <SidebarWindowMenu onOpen={() => void openSidebarWindow('assembly')}><Button variant="unstyled" title="排片剪辑库 · 右键可在新窗口打开" aria-label="排片剪辑库" className={`nav-item ${ui.view === 'assembly' ? 'active' : ''}`} onClick={() => navigate(() => ui.setView('assembly'))}><FontAwesomeIcon icon={faClapperboard} /><span>排片剪辑库</span></Button></SidebarWindowMenu>}
         {showModule('image-generation') && <SidebarWindowMenu disabled={openingSidebarWindow} onOpen={() => void openSidebarWindow('image-generation')}><Button data-guide-target="image-generation" variant="unstyled" title="素材生成 · 右键可在新窗口打开" aria-label="素材生成" className={`nav-item ${ui.view === 'image-generation' ? 'active' : ''}`} onClick={() => navigate(() => ui.setView('image-generation'))}><FontAwesomeIcon icon={faImage} /><span>素材生成</span></Button></SidebarWindowMenu>}
         {showModule('assets') && <Button data-guide-target="assets" variant="unstyled" title="素材库" aria-label="素材库" className={`nav-item ${ui.view === 'assets' ? 'active' : ''}`} onClick={() => navigate(() => ui.setView('assets'))}><FontAwesomeIcon icon={faImages} /><span>素材库</span></Button>}
@@ -433,12 +451,13 @@ function WorkbenchContent({ detached }: { detached: boolean }) {
               : ui.view === 'tasks' ? <div className="task-queue-page"><WorkbenchTasks tasks={allTasks} projects={data.projects} loading={previews.isFetching} error={previews.error?.message} onReload={() => void previews.refetch()}
                 onSelect={selectTask} onDisconnect={previews.disconnect} onNotice={setNotice} /></div>
               : !project ? <div className="empty-workspace"><FontAwesomeIcon icon={faFilm} /><h2>暂无项目</h2><Button onClick={() => ui.setDialog('project')}><FontAwesomeIcon icon={faPlus} />新建项目</Button></div>
-                : <div className="production-area">
-                    <section className="shot-list"><div className="pane-toolbar"><h2>视频草稿<span className="count-badge">{project.videoDrafts.length}</span></h2><Button variant="ghost" size="icon" title="新建视频" aria-label="新建视频" onClick={newDraft}><FontAwesomeIcon icon={faPlus} /></Button></div>
+                : <div className="director-workspace">
+                    <section className="shot-list"><div className="pane-toolbar"><h2>镜头库<span className="count-badge">{moduleDrafts.length}</span></h2>
+                      <span ref={setCreateSlot} /></div>
                       <div className="draft-group-controls"><label htmlFor="draft-group">分类</label><div className="draft-group-toolbar">
                         <SelectField id="draft-group" value={groupFilter} onChange={(event) => { setGroupFilter(event.target.value); setSearch(''); setSelectedDrafts([]) }}>
-                          <SelectOption value="all">全部（{project.videoDrafts.length}）</SelectOption><SelectOption value="ungrouped">未分组（{project.videoDrafts.filter((item) => !item.groupId).length}）</SelectOption>
-                          {groups.map((group) => <SelectOption key={group.id} value={group.id}>{group.name}（{project.videoDrafts.filter((item) => item.groupId === group.id).length}）</SelectOption>)}
+                          <SelectOption value="all">全部（{moduleDrafts.length}）</SelectOption><SelectOption value="ungrouped">未分组（{moduleDrafts.filter((item) => !item.groupId).length}）</SelectOption>
+                          {groups.map((group) => <SelectOption key={group.id} value={group.id}>{group.name}（{moduleDrafts.filter((item) => item.groupId === group.id).length}）</SelectOption>)}
                         </SelectField>
                         <Button variant="ghost" size="icon" title="管理分组" aria-label="管理分组" disabled={busy || dirty} onClick={() => setManagingGroups(true)}><FontAwesomeIcon icon={faGear} /></Button>
                       </div></div>
@@ -454,7 +473,7 @@ function WorkbenchContent({ detached }: { detached: boolean }) {
                           <SelectOption value="">移动到分组…</SelectOption><SelectOption value="ungrouped">未分组</SelectOption>{groups.map((group) => <SelectOption key={group.id} value={group.id}>{group.name}</SelectOption>)}
                         </SelectField>
                       </div>}
-                      <VideoDraftList key={project.id} drafts={visibleDrafts} activeId={savedDraft?.id} selectedIds={selectedDrafts} busy={busy}
+                      <VideoDraftList key={scratchKey} drafts={visibleDrafts} activeId={savedDraft?.id} selectedIds={selectedDrafts} busy={busy}
                         editable={!busy && !dirty && !workspace.hasExternalChanges} sortable={!busy && !dirty && !workspace.hasExternalChanges && !search.trim()}
                         emptyMessage={search.trim() ? '没有匹配的草稿' : '当前分类暂无已保存草稿'}
                         onSelect={(id) => { void navigate(() => { ui.selectDraft(id); setActiveTask(null) }) }}
@@ -462,8 +481,12 @@ function WorkbenchContent({ detached }: { detached: boolean }) {
                         onSelectAll={() => { if (!busy) setSelectedDrafts(visibleDrafts.map((item) => item.id)) }}
                         onCopy={(id) => { void copyDraft(id) }} onRemove={(item) => { void removeEntity('video', item.id, item.title) }} onReorder={(ids) => { void reorderDrafts(ids) }} />
                     </section>
-                    {draft && <><VideoInspector key={`${draft.id}-${editorVersion}`} draft={draft} projectId={project.id} saved={Boolean(savedDraft)} saving={busy} externalChanges={workspace.hasExternalChanges} onSave={saveVideo} onDirty={onDirty} onNotice={setNotice} onSubmitted={setActiveTask} initialTab="video" />
-                      <PreviewPanel title={draft.title} preview={preview} predecessor={tasks.find((task) => task.id === preview?.continuitySourceJobId)} records={draftTasks} selectedRecord={activeTask} onSelectRecord={setActiveTask} onNotice={setNotice} /></>}
+                    {draft && <DirectorDesk key={`${draft.id}-${editorVersion}`} draft={draft} projectId={project.id} saved={Boolean(savedDraft)}
+                      saving={busy} externalChanges={workspace.hasExternalChanges} onSave={saveVideo} onDirty={onDirty} onNotice={setNotice}
+                      onSubmitted={setActiveTask} onNew={newDraft} createSlot={createSlot}>
+                      <PreviewPanel directorMode={previewMode} title={draft.title} predecessor={tasks.find((task) => task.id === preview?.continuitySourceJobId)} preview={preview} records={draftTasks}
+                        selectedRecord={activeTask} onSelectRecord={setActiveTask} onNotice={setNotice} />
+                    </DirectorDesk>}
                   </div>}
       <footer className="workspace-footer"><span className="footer-project" title={project?.name}>{project?.name ?? '未选择项目'}</span>
         <PopoverTrigger asChild><Button variant="unstyled" className="footer-queue-toggle" title="查看本地任务队列" aria-haspopup="dialog" aria-controls="task-queue-popover" aria-expanded={ui.queueOpen}>

@@ -60,6 +60,15 @@ export function useDraftReferences(draftId: string, saved: boolean) {
     replace: async (reference: DraftReference, assetId: string, expectedUpdatedAt: string) => update(unwrap(await desktop().replaceDraftReference({
       draftId, id: reference.id, expectedAssetId: reference.assetId, assetId, expectedUpdatedAt
     }))),
+    replaceLocalVideo: async (reference: DraftReference) => {
+      const next = unwrap(await desktop().replaceLocalVideo({
+        draftId, id: reference.id, expectedAssetId: reference.assetId
+      }))
+      if (!next) return false
+      update(next)
+      await client.invalidateQueries({ queryKey: ['assets'] })
+      return true
+    },
     remove: async (id: string) => {
       unwrap(await desktop().removeReference(id))
       client.setQueryData<DraftReference[]>(key, (current) => (current ?? []).filter((reference) => reference.id !== id))

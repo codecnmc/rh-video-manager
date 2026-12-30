@@ -1,8 +1,8 @@
 import { z } from 'zod'
-import { videoDraftSchema } from './video'
+import { videoDraftFields } from './video'
 
 // UI 与提交用例共用边界校验；保存草稿仍允许尚未绑定参考的中间状态。
-export const continuousShotInputSchema = videoDraftSchema.pick({ shotContinuity: true, prompt: true }).extend({
+export const continuousShotInputSchema = videoDraftFields.pick({ shotContinuity: true, prompt: true }).extend({
   references: z.array(z.object({ kind: z.enum(['image', 'video', 'audio']), label: z.string() }))
 }).superRefine((input, context) => {
   if (input.shotContinuity !== 'continuous') return

@@ -1,6 +1,8 @@
 import { scheduleGenerationSchema, submitGenerationSchema, type QueueCommand, type ScheduleGeneration, type SubmitGeneration } from '../../../../shared/contracts/generation'
 import type { PreviewEvent, PreviewSnapshot } from '../../../../shared/contracts/preview'
+import { directorPrompts, plannedVideoSeconds } from '../../../../shared/director-plan'
 import { h3PromptSchema } from '../../../../shared/contracts/h3'
+import { directorInputSchema, directorWorkflowIds, directorWorkflows } from '../../../../shared/contracts/video'
 import { continuousShotInputSchema } from '../../../../shared/contracts/continuity'
 import type { GenerationContext, GenerationGateway, GenerationRecord, GenerationRepository, FinalVideoArchive } from '../ports/generation'
 import { GenerationRejectedError } from '../ports/generation'
@@ -67,6 +69,21 @@ export class GenerationService {
   private findJob(id: string): GenerationRecord | undefined {
     if (this.repository.findById) return this.repository.findById(id)
     return this.repository.list().find(job => job.id === id)
+  }
+
+  async recheckWorkflow(id: string): Promise<void> {
+    const job = this.findJob(id)
+    if (!job || job.preview.provider !== 'runninghub' || job.preview.taskId || job.phase !== 'rejected') {
+      throw new Error('仅支持重新校验提交前失败的 RunningHub 任务')
+    }
+    const { accountId, workflowId, workflowConfigId } = job.preview
+    const workflow = this.context.workflow(workflowConfigId)
+    if (workflow.accountId !== accountId || workflow.workflowId !== workflowId || workflow.provider === 'comfyui') {
+      throw new Error('原工作流或所属账号已变更，无法重新校验')
+    }
+    // 仅获取线上模板并在内存中应用历史参数，不执行上传、创建或入队。
+    if (!this.gateway.recheckWorkflow) throw new Error('当前来源不支持工作流校验')
+    await this.gateway.recheckWorkflow(workflowId, this.context.credential(accountId), job.draft)
   }
 
   list(): PreviewSnapshot[] {
@@ -250,6 +267,7 @@ export class GenerationService {
     if (!job) return event
     if (event.type === 'state') job.preview = { ...job.preview, ...event.state,
       consumption: event.state.consumption ? mergeTaskConsumption(job.preview.consumption, event.state.consumption) : job.preview.consumption,
+      segmentAssets: job.preview.segmentAssets,
       finalArchive: job.preview.finalArchive,
       continuityReference: job.preview.continuityReference,
       localReservationReleasedAt: job.preview.localReservationReleasedAt,
@@ -280,6 +298,15 @@ export class GenerationService {
   private stopAfterFinalDownload(job: GenerationRecord): void {
     const preview = job.preview
     // 只有 RH 的显式标记工作流，且完整归档已落库，才允许提前取消；失败或不明不自动重试。
+    const director = job.draft.director
+    if (director?.mode === 'motion' || director?.mode === 'motionTail') {
+      const required = preview.capabilities.partCount ?? (director.mode === 'motionTail' ? 1 : 0)
+      if (Object.keys(preview.segmentAssets ?? {}).length < required) return
+    }
+    if ((director?.mode === 'head' || director?.mode === 'tail' || director?.mode === 'bridge') &&
+      !preview.segmentAssets?.[director.secondPass === false ? '新增段一采' : '新增段二采']) return
+    if (job.draft.director?.mode === 'long' &&
+      Object.keys(preview.segmentAssets ?? {}).length < 2 + (job.draft.director.segments?.length ?? 0)) return
     if (this.stopped || this.snapshotPaused || preview.provider === 'comfyui' || !preview.capabilities.stopAfterFinalDownload
       || terminal(preview) || preview.cancelState !== 'none' || preview.finalArchive?.status !== 'ready'
       || !preview.finalArchive.assetId || preview.finalArchive.source !== preview.final?.source) return
@@ -290,7 +317,53 @@ export class GenerationService {
     } catch { /* 监听尚未恢复时，由后续状态事件再次检查，不另建取消连接。 */ }
   }
 
+  // 分段和合片各自归档。按任务快照选画质，旧任务即使返回两份也只下载其中一份。
+  private archiveSegments(job: GenerationRecord, retryLabel?: string): void {
+    const director = job.draft.director
+    const archive = this.finalArchive
+    if (!director || director.mode === 'single' || !archive || this.stopped || this.snapshotPaused) return
+    const motionParts = (director.mode === 'motion' || director.mode === 'motionTail') && job.preview.capabilities.partCount
+    const scripts = directorPrompts(job.draft)
+    const prompts = motionParts ? Array.from({ length: motionParts }, (_, i) => scripts[i] ?? job.draft.prompt) : scripts
+    const outputs = [job.preview.draft, ...(job.preview.resultVideos ?? [])]
+    for (const [index, prompt] of prompts.entries()) {
+      const name = motionParts || director.mode === 'long' ? String.fromCharCode(65 + index) + ' 段' : '新增段'
+      const label = name + (director.secondPass === false ? '一采' : '二采')
+      if (retryLabel && retryLabel !== label) continue
+      const key = job.id + '/' + label
+      if (job.preview.segmentAssets?.[label] || this.archiving.has(key) || this.archiveTimers.has(key)) continue
+      const media = outputs.find((item) => item?.outputLabel === label)
+      if (!media || media.mime !== 'video/mp4' || !/^https?:/.test(media.source)) continue
+      const controller = new AbortController()
+      this.archiving.set(key, controller)
+      void archive.save({ jobId: job.id, projectId: job.preview.projectId, draftId: job.preview.draftId,
+        title: label + ' · ' + job.draft.title, prompt, source: media.source,
+        submittedAt: job.preview.submittedAt ?? job.createdAt }, controller.signal).then((assetId) => {
+        if (this.stopped) return
+        const latest = this.findJob(job.id)
+        if (!latest) return
+        latest.preview.segmentAssets = { ...latest.preview.segmentAssets, [label]: assetId }
+        this.publish(latest)
+        this.stopAfterFinalDownload(latest)
+      }).catch(() => {
+        if (this.stopped) return
+        const latest = this.findJob(job.id)
+        if (retryLabel && latest) {
+          const { sampling: _sampling, draft: _draft, final: _final, ...state } = latest.preview
+          this.emit({ type: 'state', state: { ...state, notice: label + '归档失败，请刷新任务结果重试' } })
+          return
+        }
+        this.archiveTimers.set(key, setTimeout(() => {
+          this.archiveTimers.delete(key)
+          const current = this.findJob(job.id)
+          if (current) this.archiveSegments(current, label)
+        }, 5000))
+      }).finally(() => this.archiving.delete(key))
+    }
+  }
+
   private archiveFinal(job: GenerationRecord): void {
+    this.archiveSegments(job)
     const media = job.preview.final
     if (this.stopped || this.snapshotPaused || !this.finalArchive || !media || media.mime !== 'video/mp4' || !/^https?:/.test(media.source) || this.archiving.has(job.id) || this.archiveTimers.has(job.id)) return
     const previous = job.preview.finalArchive
@@ -470,7 +543,7 @@ export class GenerationService {
         if (job.preview.localQueue) this.updateWaiting(job, true, job.videoAudit ? '视频授权已结束，请取消等待并重新授权' : '')
         continue
       }
-      job.preview.requestedDuration ??= job.draft.duration
+      job.preview.requestedDuration ??= plannedVideoSeconds(job.draft)
       if (this.releaseAcceptedCancellation(job)) this.publish(job)
       if (job.preview.provider !== 'comfyui' && job.preview.cancelState === 'requested') {
         job.preview = { ...job.preview, connection: 'completed', stage: '已取消', notice: '平台已接受取消请求，不再自动核实；不保证退款' }
@@ -532,7 +605,7 @@ export class GenerationService {
         job.previewDefinition = definition
         job.previewDefinitionRecoveredAt = new Date().toISOString()
       }
-      job.preview = { ...job.preview, requestedDuration: job.draft.duration, connection: 'connecting', stage: '正在重新获取平台结果', notice: '' }
+      job.preview = { ...job.preview, requestedDuration: plannedVideoSeconds(job.draft), connection: 'connecting', stage: '正在重新获取平台结果', notice: '' }
       this.publish(job)
       if (this.previews.list().some((task) => task.id === id)) this.previews.disconnect(id)
       this.previews.restore(job.preview, credential, job.previewDefinition ?? undefined)
@@ -665,6 +738,7 @@ export class GenerationService {
       if (target?.kind === 'comfyui' || target?.kind === 'rh' && target.workflowConfigId) {
         const id = target.kind === 'comfyui' ? target.workflowId ?? target.sourceId : target.workflowConfigId!
         const workflow = this.context.workflow(id)
+        if (input.confirmedAccountId && workflow.accountId !== input.confirmedAccountId) throw new Error('工作流所属账号已变化，请重新确认')
         return await this.submit({ ...input, workflowConfigId: id, expectedAccountId: workflow.accountId, expectedWorkflowId: workflow.workflowId })
       }
       const routes = this.context.routes?.() ?? []
@@ -731,11 +805,24 @@ export class GenerationService {
     let job: GenerationRecord | undefined
     try {
       const draft = structuredClone(await this.context.draft(input.projectId, input.draftId, input.expectedRevision))
-      h3PromptSchema.parse(draft.prompt)
+      const prompts = directorPrompts(draft)
+      for (const prompt of prompts) h3PromptSchema.parse(prompt)
       const media = this.context.references(input.draftId, input.projectId)
+      const director = draft.director
+      if (director) {
+        if (director.mode === 'motionTail') throw new Error('动作尾接已下线，请新建人物迁移镜头')
+        if (!rh || workflow.workflowId !== directorWorkflows[director.mode].workflowId ||
+          input.target?.kind !== 'rh' || input.target.workflowConfigId !== input.workflowConfigId) {
+          throw new Error('导演台工作流与当前镜头模式不匹配，请重新提交')
+        }
+        const inputCheck = directorInputSchema.safeParse({ director, prompt: draft.prompt, references: media.map((item) => item.reference) })
+        if (!inputCheck.success) throw new Error(inputCheck.error.issues[0]?.message ?? '请检查原片与提示词')
+      } else if (directorWorkflowIds.includes(workflow.workflowId)) {
+        throw new Error('请在导演台使用此工作流')
+      }
       const continuity = continuousShotInputSchema.safeParse({ ...draft, references: media.map((item) => item.reference) })
       if (!continuity.success) throw new Error(continuity.error.issues[0]?.message ?? '连续镜头视频引用不完整')
-      for (const match of draft.prompt.matchAll(/<(Picture|Video|Audio) [1-9]\d*>/g)) {
+      for (const match of prompts.join('\n').matchAll(/<(Picture|Video|Audio) [1-9]\d*>/g)) {
         if (!media.some((item) => item.reference.label === match[0])) throw new Error(`未绑定素材：${match[0]}`)
       }
       if (!media.some((item) => item.reference.kind !== 'audio')) throw new Error('全能参考生成至少需要一张图片或一段视频')
@@ -753,7 +840,7 @@ export class GenerationService {
         preview: { id: input.requestId, taskId: '', workflowId: workflow.workflowId, workflowConfigId: input.workflowConfigId, accountId: workflow.accountId,
           provider: workflow.provider ?? 'runninghub', ...(workflow.sourceName ? { sourceName: workflow.sourceName } : {}),
           projectId: input.projectId, draftId: input.draftId, connection: 'connecting', remoteStatus: 'unknown', stage: '正在校验线上工作流与账号容量',
-          requestedDuration: draft.duration,
+          requestedDuration: plannedVideoSeconds(draft),
           capabilities: { status: 'checking', sampling: null, draft: null, final: null, unclassifiedOutputs: 0 },
           step: 0, total: 0, samplingStep: 0, samplingTotal: 0, sampling: null, draft: null, final: null, notice: '', cancelState: 'none' } }
       if (grant) this.videoChecks.set(job.id, () => grant.check(assetIds))
@@ -785,6 +872,15 @@ export class GenerationService {
       const credential = this.context.credential(workflow.accountId)
       const replacements = new Set(input.replacement?.taskIds ?? [])
       this.context.resolveTarget?.(draft.resolution, input.target ?? draft.generationTarget, input.routingRevision)
+      if (draft.director?.mode === 'motion' && this.context.videoDuration) {
+        const source = media.find(item => item.reference.label === '<Video 1>')
+        if (!source) throw new Error('请先绑定动作源')
+        const available = await this.context.videoDuration(source.path)
+        const end = Math.round((draft.director.motionStart ?? 0) * 24) + Math.round(draft.duration * 24)
+        if (end > Math.round(available * 24)) {
+          throw new Error(`动作源只有 ${available.toFixed(2)} 秒，请缩短动作时长或提前起点`)
+        }
+      }
       const plan = await this.gateway.prepare(workflow.workflowId, credential, draft)
       job.previewDefinition = plan.previewDefinition
       const uploaded: { reference: typeof media[number]['reference']; filename: string }[] = []
@@ -811,6 +907,7 @@ export class GenerationService {
       // create 只调用一次；超时、解析失败及断网均保留受理不明，不自动重试。
       const taskId = await plan.create(uploaded)
       job.phase = 'accepted'
+      if (plan.outputWarning) job.preview.outputWarning = plan.outputWarning
       job.preview = { ...job.preview, taskId, remoteStatus: 'queued', stage: '平台已受理，正在启动监听' }
       this.publish(job)
       if (!this.stopped) this.listen(job, credential)

@@ -1,4 +1,4 @@
-import { pastedImagesSchema, replaceDraftReferenceSchema, type ReplaceDraftReference, type DraftReference, type ReferenceKind, type PastedImage } from '../../../../shared/contracts/references'
+import { pastedImagesSchema, replaceDraftReferenceSchema, type ReplaceDraftReference, type ReplaceLocalVideo, type DraftReference, type ReferenceKind, type PastedImage } from '../../../../shared/contracts/references'
 import type { ReferenceRepository } from '../ports/references'
 import type { LibraryService } from './library-service'
 
@@ -22,13 +22,16 @@ export class ReferenceService {
     for (const asset of imported) this.attach(draftId, projectId, asset.id)
     return this.list(draftId)
   }
-  attach(draftId: string, projectId: string, assetId: string): DraftReference[] {
+  attach(draftId: string, projectId: string, assetId: string, videoLimit = 3): DraftReference[] {
     const asset = this.library.get(assetId)
     if (asset.kind === 'prompt') throw new Error('提示词素材应插入编辑器，不作为媒体引用')
     if (asset.archived) throw new Error('请先恢复已归档的素材')
     if (asset.projectId && asset.projectId !== projectId) throw new Error('不能引用其他项目的素材，请使用当前项目或公共素材')
     const current = this.list(draftId)
     if (current.some((reference) => reference.assetId === assetId)) return current
+    if (asset.kind === 'video' && current.filter((reference) => reference.kind === 'video').length >= videoLimit) {
+      throw new Error(videoLimit ? `最多绑定 ${videoLimit} 段视频` : '当前镜头只支持图片与音频参考')
+    }
     this.capacity(draftId, asset.kind, 1)
     const ordinal = this.repository.nextOrdinal(draftId, asset.kind)
     this.repository.save([{ id: this.id(), draftId, assetId, kind: asset.kind, name: asset.name, size: asset.size,
@@ -38,6 +41,20 @@ export class ReferenceService {
   get(id: string): DraftReference {
     const { ordinal: _ordinal, ...reference } = this.repository.get(id)
     return reference
+  }
+  async replaceLocalVideo(input: ReplaceLocalVideo, projectId: string, path: string): Promise<DraftReference[]> {
+    // 文件选择和复制期间，其他窗口或 MCP 可能已经换片；在导入前与落库前都核对原绑定。
+    const checkBinding = () => {
+      const current = this.repository.get(input.id)
+      if (current.draftId !== input.draftId || current.kind !== 'video' || current.assetId !== input.expectedAssetId) {
+        throw new Error('视频引用已变化，请刷新后重新选择')
+      }
+    }
+    const [asset] = await this.library.import({
+      projectId, categoryId: null, kind: 'video', tags: [], prompt: '', notes: ''
+    }, [path], checkBinding)
+    if (!asset) throw new Error('视频导入失败')
+    return this.replace({ ...input, assetId: asset.id, expectedUpdatedAt: asset.updatedAt }, projectId)
   }
   replace(raw: ReplaceDraftReference, projectId: string): DraftReference[] {
     const input = replaceDraftReferenceSchema.parse(raw)

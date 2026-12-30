@@ -42,20 +42,23 @@ export interface GenerationMedia {
 
 export interface GenerationPlan {
   previewDefinition: string
+  outputWarning?: string
   upload(path: string, kind: ReferenceKind): Promise<string>
   create(media: { reference: DraftReference; filename: string }[]): Promise<string>
 }
 
 export interface GenerationGateway {
+  recheckWorkflow?(workflowId: string, credential: string, draft: VideoDraft): Promise<void>
   queryConsumption?(taskId: string, credential: string): Promise<TaskConsumption>
   inspectPreview(workflowId: string, credential: string): Promise<string>
   prepare(workflowId: string, credential: string, draft: VideoDraft): Promise<GenerationPlan>
 }
 
 export interface GenerationContext {
-  videoRoutes?(): { id: string; accountId: string; name: string; provider: 'rh' | 'comfyui'; version: string }[]
+  videoRoutes?(): { id: string; accountId: string; name: string; provider: 'rh' | 'comfyui'; workflowId?: string; version: string }[]
   routes?(): { configId: string; accountId: string; workflowId: string }[]
   draft(projectId: string, draftId: string, expectedRevision: number): Promise<VideoDraft>
+  videoDuration?(path: string): Promise<number>
   references(draftId: string, projectId: string): GenerationMedia[]
   workflow(id: string): { accountId: string; workflowId: string; provider?: 'runninghub' | 'comfyui'; sourceName?: string }
   resolveTarget?(resolution: string, target?: import('../../../../shared/contracts/generation-sources').GenerationTarget, revision?: number): import('../../../../shared/contracts/generation-sources').GenerationTarget
